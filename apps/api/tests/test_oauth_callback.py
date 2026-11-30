@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+from unittest.mock import AsyncMock
+from urllib.parse import urlencode
+
 import httpx
 import pytest
 from fastapi import FastAPI
 
 from k8s_stack_studio.config.settings import Settings
-from k8s_stack_studio.controllers import oauth_callback
+from k8s_stack_studio.controllers import mcp, oauth_callback
+from k8s_stack_studio.lib.auth import StudioPrincipal
 from k8s_stack_studio.lib.dependencies import get_settings
 from k8s_stack_studio.models.mcp import McpRegistration
 
@@ -46,9 +51,13 @@ def callback_app(monkeypatch):
 
     def native(request):
         requests.append(request)
+        headers = {"content-type": "text/html"}
+        if cookie := request.headers.get("cookie"):
+            name = cookie.split("=", 1)[0]
+            headers["set-cookie"] = f'{name}=""; Max-Age=0; Path=/oauth/callback; HttpOnly'
         return httpx.Response(
             200,
-            headers={"content-type": "text/html"},
+            headers=headers,
             text=(
                 "<!DOCTYPE html><html><head><title>OAuth Authorization Successful</title></head>"
                 '<body><script nonce="synthetic">'
@@ -69,6 +78,79 @@ def callback_app(monkeypatch):
     app.include_router(oauth_callback.router)
     app.dependency_overrides[get_settings] = lambda: settings
     return app, requests
+
+
+@pytest.mark.asyncio
+async def test_popup_binding_round_trip_isolated_from_other_cookies(callback_app, monkeypatch):
+    app, requests = callback_app
+    app.include_router(mcp.router)
+    app.dependency_overrides[mcp._live_settings] = app.dependency_overrides[get_settings]
+    monkeypatch.setattr(mcp, "_check_caller", AsyncMock())
+    authorize = "https://provider.example.test/authorize"
+    monkeypatch.setattr(
+        mcp.ContextForgeOAuthClient,
+        "check_registration",
+        AsyncMock(return_value={"authorization_url": authorize}),
+    )
+    origin = "https://studio.example.test"
+    params = {"response_type": "code", "state": STATE, "redirect_uri": origin + "/oauth/callback"}
+    name = "oauth_bind_" + hashlib.sha256(STATE.encode()).hexdigest()
+    binding = "b" * 43
+    other = "__Host-oauth_bind_" + "f" * 64
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.scope["user"] = StudioPrincipal(
+            "caller",
+            frozenset({"studio-user"}),
+            frozenset({"llm:invoke", "mcp:example:invoke"}),
+            {"email": "caller@example.test", "email_verified": True},
+        )
+        return await call_next(request)
+
+    def redirect(request):
+        assert request.url.path == "/oauth/authorize/fixed-gateway"
+        return httpx.Response(
+            307,
+            headers=[
+                ("location", authorize + "?" + urlencode(params)),
+                ("set-cookie", f"{name}={binding}; Path=/oauth/callback; Max-Age=300; HttpOnly"),
+                ("set-cookie", "unrelated=private; Path=/"),
+            ],
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(redirect)) as native:
+        app.state.contextforge_oauth_client = native
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=origin) as client:
+            connect = await client.post(
+                "/api/me/mcp/example/connect", json={}, headers={"Origin": origin}
+            )
+            assert connect.status_code == 200 and binding not in connect.text
+            [header] = connect.headers.get_list("set-cookie")
+            for value in (
+                "__Host-" + name,
+                "HttpOnly",
+                "Secure",
+                "SameSite=lax",
+                "Path=/",
+                "Max-Age=300",
+            ):
+                assert value in header
+            assert "Domain=" not in header and client.cookies.get("unrelated") is None
+            client.cookies.set(other, "another-binding")
+            client.cookies.set("session", "private")
+            result = await client.get(
+                "/oauth/callback", params=tuple(PARAMS), headers={"Authorization": "Bearer private"}
+            )
+            assert result.status_code == 200 and '"status":"success"' in result.text
+            assert client.cookies.get("__Host-" + name) is None
+            assert client.cookies.get(other) == "another-binding"
+    [exchange] = requests
+    assert exchange.headers["cookie"] == f"{name}={binding}"
+    assert (
+        "authorization" not in exchange.headers
+        and "x-contextforge-account-email" not in exchange.headers
+    )
 
 
 @pytest.mark.asyncio

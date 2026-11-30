@@ -9,7 +9,7 @@ function isMcpOAuthCallback(
   event: MessageEvent<unknown>,
   popup: Window,
   callbackOrigin: string,
-): boolean {
+): event is MessageEvent<{ type: "oauth_callback"; status: "success" | "error" }> {
   if (event.origin !== callbackOrigin || event.source !== popup) return false;
   const data = event.data;
   return (
@@ -55,6 +55,9 @@ export function McpConnection({
     const onMessage = (event: MessageEvent<unknown>) => {
       const flow = pending.current;
       if (!flow || !isMcpOAuthCallback(event, flow.popup, flow.callbackOrigin)) return;
+      if (event.data.status === "error") {
+        setError("Sign-in did not complete. Studio could not confirm the provider connection.");
+      }
       // Notification is only a hint. Always read the authenticated native status,
       // never trust a popup's status as proof of a stored connection.
       flow.popup.close();
