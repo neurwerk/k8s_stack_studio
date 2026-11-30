@@ -12,7 +12,11 @@ from k8s_stack_studio import mcp_store, mcp_worker
 from k8s_stack_studio.config.settings import Settings
 from k8s_stack_studio.controllers.mcp import _verified_email
 from k8s_stack_studio.lib.auth import StudioPrincipal
-from k8s_stack_studio.lib.contextforge import ContextForgeAccountClient, ContextForgeAccountError
+from k8s_stack_studio.lib.contextforge import (
+    ContextForgeAccountClient,
+    ContextForgeAccountError,
+    ContextForgeRateLimitError,
+)
 from k8s_stack_studio.lib.contextforge_oauth import ContextForgeOAuthClient
 from k8s_stack_studio.lib.dependencies import get_current_principal, get_settings, require_role
 from k8s_stack_studio.lib.gateway import GatewayUnavailableError, gateway_view
@@ -318,7 +322,19 @@ async def _refresh(
                     await mcp_store.fail(conn, operation.id, "api-key-required")
                     return
                 await request.app.state.mcp_activation.wait(item, record)
-            await account.prepare_discovery(email)
+            try:
+                await account.prepare_discovery(email)
+            except ContextForgeRateLimitError as exc:
+                await mcp_store.fail(conn, operation.id, "discovery-retry-required")
+                raise HTTPException(
+                    status_code=429,
+                    detail="Discovery is temporarily unavailable. Retry Refresh tools.",
+                    headers={
+                        "Cache-Control": "no-store",
+                        "Retry-After": str(exc.retry_after),
+                        "X-MCP-Error-Code": "discovery-retry-required",
+                    },
+                ) from None
             await mcp_store.progress(conn, operation.id, "refreshing")
             touched = True
             await ContextForgeOAuthClient(
