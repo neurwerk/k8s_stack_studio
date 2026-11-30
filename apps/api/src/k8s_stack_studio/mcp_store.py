@@ -21,7 +21,9 @@ class McpConflictError(Exception):
 
 def binding(item: McpRegistration) -> str:
     """Bind durable intent to the exact installed native destination and credential policy."""
-    definition = item.model_dump(exclude={"approved_tools", "tool_names", "checks", "name"})
+    definition = item.model_dump(
+        exclude={"approved_tools", "tool_names", "checks", "name", "oauth_app"}
+    )
     return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
 
 

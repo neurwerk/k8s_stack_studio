@@ -7,7 +7,7 @@ import { McpPreview } from "@/components/mcp-preview";
 import { fetchMcpConnection } from "@/lib/api/mcp";
 import type { McpConnectionStatus } from "@/lib/api/mcp";
 import { useVerifiedSession } from "@/lib/auth/session-context";
-import { changeMcp, fetchMcpSetup, fetchMcpSetupTools, operationMessage, publishMcp, setupError } from "@/lib/api/mcp-setup";
+import { changeMcp, fetchMcpSetup, fetchMcpSetupTools, operationMessage, publishMcp, saveOAuthApp, setupError } from "@/lib/api/mcp-setup";
 import type { McpSetupStatus } from "@/lib/api/mcp-setup";
 
 type ServerId = string;
@@ -48,6 +48,9 @@ const PREVIEW = process.env.NEXT_PUBLIC_STUDIO_MCP_PREVIEW === "true";
 const SAMPLES: McpSetupStatus[] = SERVERS.map((server) => ({
   ...server, url: `https://mcp.example.test/${server.id}`,
   credential: { owner: server.id === "github" ? "individual" : "shared", required: server.id !== "context7", method: "" },
+  ...(server.id === "github" ? { oauth_app: {
+    client_id: "example-client", requires_secret: true, redirect_uri: "https://studio.example.test/oauth/callback", revision: 0, applied: true,
+  } } : {}),
   revision: 0, selected_tools: server.tools.map((tool) => tool.name),
   published_tools: server.tools.map((tool) => tool.name), enabled: true,
   publication_uncertain: false, published_at: null,
@@ -322,6 +325,8 @@ function AdminMcpSetup() {
               <p className="font-medium">External MCP URL</p>
               <p className="break-all rounded-lg border border-border bg-muted/30 px-3 py-2 font-mono text-xs select-text">{url}</p>
             </div>)}
+            {server.oauth_app && <OAuthAppForm key={`${server.id}:${String(server.oauth_app.revision)}`}
+              id={server.id} app={server.oauth_app} busy={busy} reload={load} onError={setError} />}
             {server.credential.owner === "shared" && <div className="space-y-2 text-sm">
               <label className="block max-w-xl space-y-1">
                 <span className="block font-medium">{keyConfigured ? "Replace API key" : "API key"}
@@ -436,6 +441,51 @@ function AdminMcpSetup() {
       </>}
     </div>
   );
+}
+
+function OAuthAppForm({ id, app, busy, reload, onError }: {
+  id: string; app: NonNullable<McpSetupStatus["oauth_app"]>; busy: boolean;
+  reload: (signal?: AbortSignal) => Promise<void>; onError: (error: string) => void;
+}) {
+  const [clientId, setClientId] = useState(app.client_id);
+  const [secret, setSecret] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const [baseline, setBaseline] = useState(app.client_id);
+  useEffect(() => {
+    if (!waiting || PREVIEW) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => { void reload(controller.signal).catch((cause: unknown) => {
+      if (!controller.signal.aborted) onError(setupError(cause));
+    }); }, 5000);
+    const timeout = window.setTimeout(() => {
+      setWaiting(false);
+      onError("OAuth application activation has not been confirmed.");
+    }, 300000);
+    return () => { controller.abort(); window.clearInterval(timer); window.clearTimeout(timeout); };
+  }, [waiting, reload, onError]);
+  async function save() {
+    setWaiting(true);
+    setSecret("");
+    onError("");
+    if (PREVIEW) { setBaseline(clientId.trim()); setWaiting(false); return; }
+    try {
+      await saveOAuthApp(id, { revision: app.revision, client_id: clientId.trim(), client_secret: secret });
+      await reload();
+    } catch (error) { setWaiting(false); onError(setupError(error)); }
+  }
+  return <form className="max-w-xl space-y-3 text-sm" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <label className="block space-y-1"><span className="block font-medium">Callback URL</span>
+      <input className="input w-full" value={app.redirect_uri} readOnly /></label>
+    <label className="block space-y-1"><span className="block font-medium">Client ID</span>
+      <input className="input w-full" value={clientId} required maxLength={1024} autoComplete="off" disabled={busy || waiting}
+        onChange={(event) => { setClientId(event.target.value); }} /></label>
+    {app.requires_secret && <label className="block space-y-1"><span className="block font-medium">Client secret</span>
+      <input type="password" className="input w-full" value={secret} maxLength={16384} autoComplete="new-password"
+        disabled={busy || waiting} onChange={(event) => { setSecret(event.target.value); }} /></label>}
+    <button type="submit" className="btn btn-sm btn-outline" aria-busy={waiting}
+      disabled={busy || waiting || !clientId.trim() || (app.applied && clientId.trim() === baseline && !secret)}>Save</button>
+    {!app.applied && <span role="alert" className="text-error"><CircleAlert aria-label="Application not active" /></span>}
+  </form>;
 }
 
 function ToolDescription({ description }: { description: string }) {

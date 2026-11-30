@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from k8s_stack_studio.models.mcp import McpCredential
+from k8s_stack_studio.models.mcp import McpCredential, McpOAuthApp
 
 
 class McpChange(BaseModel):
@@ -26,6 +26,16 @@ class McpPublish(McpChange):
     selected_tools: list[str] = Field(max_length=500)
     key_action: Literal["keep", "replace", "remove"] = "keep"
     api_key: SecretStr = Field(default=SecretStr(""), max_length=16384, repr=False)
+
+
+class McpOAuthAppChange(BaseModel):
+    """Desired app credentials bound to the last observed revision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=0)
+    client_id: str = Field(min_length=1, max_length=1024)
+    client_secret: SecretStr = Field(default=SecretStr(""), max_length=16384, repr=False)
 
 
 class McpOperation(BaseModel):
@@ -56,6 +66,7 @@ class McpSetupStatus(BaseModel):
     url: str
     external_urls: list[str] = Field(default_factory=list)
     credential: McpCredential
+    oauth_app: McpOAuthApp | None = None
     revision: int = 0
     selected_tools: list[str] = Field(default_factory=list)
     published_tools: list[str] = Field(default_factory=list)
