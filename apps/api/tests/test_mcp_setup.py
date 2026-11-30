@@ -295,6 +295,7 @@ class Native:
             role = path.split("/")[-1]
             permissions = {
                 "service": PROVISIONING_PERMISSIONS | PUBLISHING_PERMISSIONS,
+                "account-management": {"admin.user_management"},
                 "global-empty": set(),
                 "team-invoke": INVOCATION_PERMISSIONS,
                 "admin-discovery": {"gateways.update"},
@@ -306,7 +307,7 @@ class Native:
                 "is_active": True,
                 "inherits_from": None,
                 "is_system_role": False,
-                "scope": "global" if role in {"service", "global-empty"} else "team",
+                "scope": "global" if role in {"account-management", "global-empty"} else "team",
                 "permissions": sorted(permissions),
             }
         assert path.startswith("/rbac/users/")
@@ -314,7 +315,9 @@ class Native:
             self.grants[email] = native_grant(email) | json.loads(request.content)
             return self.grants[email]
         roles = (
-            ["service"] if email == "provisioner@example.test" else ["global-empty", "team-invoke"]
+            ["global-empty", "account-management", "service"]
+            if email == "provisioner@example.test"
+            else ["global-empty", "team-invoke"]
         )
         return [
             {
@@ -322,8 +325,8 @@ class Native:
                 "user_email": email,
                 "is_active": True,
                 "expires_at": None,
-                "scope": "global" if role != "team-invoke" else "team",
-                "scope_id": None if role != "team-invoke" else "fixed-team",
+                "scope": "team" if role in {"team-invoke", "service"} else "global",
+                "scope_id": "fixed-team" if role in {"team-invoke", "service"} else None,
             }
             for role in roles
         ] + ([self.grants[email]] if email in self.grants else [])
