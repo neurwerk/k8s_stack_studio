@@ -20,9 +20,7 @@ INVOCATION_PERMISSIONS = frozenset(
         "gateways.read",
     }
 )
-PROVISIONING_PERMISSIONS = frozenset(
-    {"admin.user_management", "teams.read", "teams.manage_members"}
-)
+PROVISIONING_PERMISSIONS = frozenset({"teams.read", "teams.manage_members"})
 PUBLISHING_PERMISSIONS = frozenset(
     {"servers.create", "servers.read", "servers.update", "tools.read", "gateways.read"}
 )
@@ -192,7 +190,7 @@ class ContextForgeAccountClient:
         roles = self._json(await self._request("GET", f"/rbac/users/{quote(email, safe='')}/roles"))
         if not isinstance(roles, list) or not roles or len(roles) > 10:
             raise ContextForgeAccountError
-        permissions: set[str] = set()
+        permissions: dict[str, set[str]] = {"global": set(), "team": set()}
         for value in roles:
             assignment = _object(value)
             role_id = assignment.get("role_id")
@@ -221,11 +219,11 @@ class ContextForgeAccountClient:
                 or not all(isinstance(item, str) for item in actual)
             ):
                 raise ContextForgeAccountError
-            permissions.update(cast("list[str]", actual))
+            permissions[cast("str", assignment["scope"])].update(cast("list[str]", actual))
         expected = PROVISIONING_PERMISSIONS | (
             PUBLISHING_PERMISSIONS if self.settings.mcp_setup_enabled else frozenset()
         )
-        if permissions != expected:
+        if permissions != {"global": {"admin.user_management"}, "team": expected}:
             raise ContextForgeAccountError
         await self._ensure_membership(email, created=False, expected_role="owner")
 
