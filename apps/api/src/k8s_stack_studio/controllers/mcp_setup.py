@@ -22,6 +22,7 @@ from k8s_stack_studio.lib.mcp_publication import PublicationUnavailableError, pu
 from k8s_stack_studio.models.mcp import McpCredential, McpRegistration
 from k8s_stack_studio.models.mcp_setup import (
     McpChange,
+    McpOAuthAppChange,
     McpOperation,
     McpPublish,
     McpSetupStatus,
@@ -95,6 +96,7 @@ async def list_setup(
                 external_urls=external_urls.get(item.id, []),
                 credential=item.credential
                 or McpCredential(owner="none", required=False, method="none"),
+                oauth_app=item.oauth_app,
                 revision=state.get("revision", 0),
                 selected_tools=state.get("selected_tools", []),
                 published_tools=list(state.get("published_tools", {})),
@@ -109,6 +111,39 @@ async def list_setup(
             )
         )
     return result
+
+
+@router.put("/{identity}/oauth-app", status_code=202)
+async def save_oauth_app(
+    identity: str,
+    body: McpOAuthAppChange,
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(_configuration),
+) -> dict[str, int]:
+    """Save desired credentials. Only native setup reports the applied revision."""
+    _origin(request, settings)
+    response.headers["Cache-Control"] = "no-store"
+    item = _item(identity, settings)
+    form = item.oauth_app
+    if not form or not item.credential or item.credential.method != "oauth":
+        raise HTTPException(status_code=404, detail="OAuth application setup is not enabled")
+    if form.revision != body.revision:
+        raise HTTPException(status_code=409, detail="OAuth application changed")
+    secret = body.client_secret.get_secret_value()
+    client_id = body.client_id.strip()
+    if not client_id or any(ord(c) < 32 or ord(c) == 127 for c in client_id + secret):
+        raise HTTPException(status_code=422, detail="Invalid OAuth credential")
+    if not form.requires_secret and secret:
+        raise HTTPException(status_code=422, detail="Public OAuth client does not use a secret")
+    try:
+        await request.app.state.mcp_credentials.save_oauth_app(
+            identity, form.revision, client_id, secret, requires_secret=form.requires_secret
+        )
+    except McpSetupError as exc:
+        code = 409 if exc.code == "credential-changed" else 503
+        raise HTTPException(status_code=code, detail="OAuth application was not saved") from None
+    return {"revision": form.revision + 1}
 
 
 @router.get("/{identity}/tools")

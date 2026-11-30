@@ -1,4 +1,4 @@
-import { apiGet, apiPost, ApiRequestError } from "./client";
+import { apiGet, apiPost, apiPut, ApiRequestError } from "./client";
 
 export interface McpSetupTool { name: string; description: string }
 export interface McpOperation {
@@ -18,6 +18,7 @@ export interface McpSetupStatus {
   url: string;
   external_urls?: string[];
   credential: { owner: "none" | "shared" | "individual"; required: boolean; method: string };
+  oauth_app?: { client_id: string; requires_secret: boolean; redirect_uri: string; revision: number; applied: boolean } | null;
   revision: number;
   selected_tools: string[];
   published_tools: string[];
@@ -47,6 +48,9 @@ export function fetchMcpSetupTools(id: string, signal?: AbortSignal): Promise<Mc
 }
 export function publishMcp(id: string, body: McpPublish): Promise<McpOperation> {
   return apiPost(`/admin/mcp/${encodeURIComponent(id)}/publish`, body);
+}
+export function saveOAuthApp(id: string, body: { client_id: string; client_secret: string; revision: number }): Promise<{revision: number}> {
+  return apiPut(`/admin/mcp/${encodeURIComponent(id)}/oauth-app`, body);
 }
 export function changeMcp(id: string, kind: "disable" | "refresh", body: McpChange): Promise<McpOperation> {
   return apiPost(`/admin/mcp/${encodeURIComponent(id)}/${kind}`, body);

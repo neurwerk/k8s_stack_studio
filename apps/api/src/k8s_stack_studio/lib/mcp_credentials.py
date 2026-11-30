@@ -78,20 +78,25 @@ class McpCredentials:
         method: str,
         identity: str,
         body: dict[str, Any] | None = None,
+        *,
+        oauth_app: bool = False,
     ) -> dict[str, Any]:
         # identity is resolved from the verified chart catalog, never a caller path.
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", identity):
             raise McpSetupError("invalid-credential-policy")
         token = await self._login()
+        prefix = "oauth-apps" if oauth_app else "shared"
         try:
             response = await self.client.request(
                 method,
-                self.settings.mcp_openbao_url + f"/v1/secret/data/mcp/shared/{identity}",
+                self.settings.mcp_openbao_url + f"/v1/secret/data/mcp/{prefix}/{identity}",
                 headers={"X-Vault-Token": token},
                 json=body,
             )
             if response.status_code == 403:
                 self.expires = 0
+            if oauth_app and response.status_code == 400:
+                raise McpSetupError("credential-changed")
             response.raise_for_status()
             data = response.json()["data"]
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
@@ -99,6 +104,39 @@ class McpCredentials:
         if not isinstance(data, dict):
             raise McpSetupError("credential-store-unavailable")
         return data
+
+    async def save_oauth_app(
+        self, identity: str, revision: int, client_id: str, secret: str, *, requires_secret: bool
+    ) -> None:
+        """Compare and swap one app; blank input retains its current secret."""
+        value = await self._request("GET", identity, oauth_app=True)
+        current = value.get("data")
+        if (
+            not isinstance(current, dict)
+            or value.get("metadata", {}).get("version") != revision + 1
+            or current.get("revision") != revision
+            or not re.fullmatch(r"[a-f0-9]{64}", str(current.get("binding", "")))
+        ):
+            raise McpSetupError("credential-changed")
+        saved_secret = secret or current.get("clientSecret", "")
+        if not isinstance(saved_secret, str) or bool(saved_secret) != requires_secret:
+            raise McpSetupError("invalid-credential-record")
+        result = await self._request(
+            "POST",
+            identity,
+            {
+                "options": {"cas": revision + 1},
+                "data": {
+                    "clientId": client_id,
+                    "clientSecret": saved_secret,
+                    "binding": current["binding"],
+                    "revision": revision + 1,
+                },
+            },
+            oauth_app=True,
+        )
+        if result.get("version") != revision + 2:
+            raise McpSetupError("credential-write-unconfirmed")
 
     async def read(self, identity: str) -> CredentialRecord:
         """Read one isolated record; a missing record requires approved reconciliation."""

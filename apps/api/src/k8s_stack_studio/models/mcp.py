@@ -92,6 +92,18 @@ class McpForwarding(BaseModel):
     header_prefix: Literal["", "Bearer "] = ""
 
 
+class McpOAuthApp(BaseModel):
+    """Verified, non-secret native OAuth application settings."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    client_id: str = Field(max_length=1024)
+    requires_secret: bool
+    redirect_uri: str
+    revision: int = Field(ge=0)
+    applied: bool
+
+
 class McpRegistration(BaseModel):
     """Fixed mapping to an operator-owned native registration and virtual server."""
 
@@ -109,6 +121,7 @@ class McpRegistration(BaseModel):
     gateway_id: str = Field(default="", max_length=100, pattern=r"^[a-zA-Z0-9_-]*$")
     server_id: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
     oauth_authorization_origin: str = ""
+    oauth_app: McpOAuthApp | None = Field(default=None, exclude_if=lambda value: value is None)
     approved_tools: list[str] = Field(default_factory=list, max_length=500)
     # Setup resolves original approved names to their exact gateway-visible names.
     tool_names: dict[str, str] = Field(default_factory=dict, max_length=500)
