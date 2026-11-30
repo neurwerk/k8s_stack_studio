@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import parse_qsl, urlsplit
 
@@ -21,6 +22,11 @@ from k8s_stack_studio.models.mcp import (
     McpRegistration,
     https_origin,
 )
+
+
+def binding_cookie_name(state: str) -> str:
+    """ContextForge derives a distinct browser binding for each popup transaction."""
+    return "oauth_bind_" + hashlib.sha256(state.encode()).hexdigest()
 
 
 def _https_url(value: object) -> str:
@@ -130,7 +136,7 @@ class ContextForgeOAuthClient:
             status=statuses.get(str(info.get("status")), "status unavailable")
         )
 
-    async def authorize(self, item: McpRegistration) -> str:
+    async def authorize(self, item: McpRegistration) -> tuple[str, str, str | None]:
         """Return an approved native popup URL; native owns PKCE and token exchange."""
         config = await self.check_registration(item)
         response = await self._get(f"/oauth/authorize/{item.gateway_id}", popup=True)
@@ -162,7 +168,11 @@ class ContextForgeOAuthClient:
             or not re.fullmatch(r"popup\.[A-Za-z0-9_-]{20,512}", params.get("state", ""))
         ):
             raise ContextForgeAccountError
-        return location
+        name = binding_cookie_name(params["state"])
+        binding = response.cookies.get(name)
+        if binding is not None and not re.fullmatch(r"[A-Za-z0-9_-]{43}", binding):
+            raise ContextForgeAccountError
+        return location, name, binding
 
     async def discover(self, item: McpRegistration) -> None:
         """Refresh only the approved gateway using this caller's native saved token."""

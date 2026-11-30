@@ -161,12 +161,16 @@ async def connect(
     try:
         async with asyncio.timeout(30):
             await _check_caller(request, settings, email, prepare=True)
-            authorization_url = await ContextForgeOAuthClient(
+            authorization_url, name, binding = await ContextForgeOAuthClient(
                 settings, request.app.state.contextforge_oauth_client, email
             ).authorize(item)
     except (ContextForgeAccountError, TimeoutError) as exc:
         raise _native_unavailable(exc) from None
     callback = urlsplit(settings.contextforge_oauth_callback_url)
+    if binding is not None:
+        response.set_cookie(
+            "__Host-" + name, binding, max_age=300, secure=True, httponly=True, samesite="lax"
+        )
     return McpConnectResponse(
         authorization_url=authorization_url,
         callback_origin=f"{callback.scheme}://{callback.netloc}",
