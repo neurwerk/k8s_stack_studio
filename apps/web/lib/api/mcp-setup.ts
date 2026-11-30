@@ -73,6 +73,7 @@ const ERRORS: Record<string, string> = {
   "tools-changed-refresh-required": "The tool list changed. Refresh tools and Publish again.",
   "refresh-failed": "Refresh failed. Check the key or your connection, then retry.",
   "refresh-interrupted": "Refresh was interrupted. Refresh tools again.",
+  "discovery-retry-required": "Discovery is temporarily unavailable. Retry Refresh tools once the wait ends.",
   "native-unavailable": "The MCP service is unavailable. Retry the action.",
   "publication-unconfirmed": "Publication could not be confirmed. Retry Publish.",
 };

@@ -5,6 +5,7 @@ import { Check, CircleAlert, RefreshCw, ShieldCheck } from "lucide-react";
 import { McpConnection } from "@/components/mcp-connection";
 import { McpPreview } from "@/components/mcp-preview";
 import { fetchMcpConnection } from "@/lib/api/mcp";
+import { ApiRequestError } from "@/lib/api/client";
 import type { McpConnectionStatus } from "@/lib/api/mcp";
 import { useVerifiedSession } from "@/lib/auth/session-context";
 import { changeMcp, fetchMcpSetup, fetchMcpSetupTools, operationMessage, publishMcp, saveOAuthApp, setupError } from "@/lib/api/mcp-setup";
@@ -100,6 +101,15 @@ function AdminMcpSetup() {
   const [loading, setLoading] = useState(!PREVIEW);
   const [sending, setSending] = useState<{ id: string; kind: Action } | null>(null);
   const [toolReload, setToolReload] = useState(0);
+  const [refreshWaits, setRefreshWaits] = useState<Record<string, number | undefined>>({});
+  const retryAt = refreshWaits[selectedId];
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = window.setTimeout(() => {
+      setRefreshWaits((current) => ({ ...current, [selectedId]: undefined }));
+    }, Math.max(0, retryAt - Date.now()));
+    return () => { window.clearTimeout(timer); };
+  }, [selectedId, retryAt]);
   const [toolResults, setToolResults] = useState<Record<string, { revision: number; error: string }>>({});
   const toolsLoading = !PREVIEW && toolResults[selectedId]?.revision !== toolReload;
   const toolsError = toolsLoading ? "" : toolResults[selectedId]?.error ?? "";
@@ -236,7 +246,17 @@ function AdminMcpSetup() {
       await load();
       if (kind === "refresh") setToolReload((value) => value + 1);
     } catch (cause) {
-      if (active.current) setError(setupError(cause));
+      if (!active.current) return;
+      if (kind === "refresh" && cause instanceof ApiRequestError && cause.status === 429 &&
+          cause.errorCode === "discovery-retry-required") {
+        const until = Date.now() + (cause.retryAfter ?? 60) * 1000;
+        setRefreshWaits((current) => ({ ...current, [id]: until }));
+        // The rejected discovery still reserved this setup revision.
+        update(id, { revision: draft.revision + 1 });
+        await load().catch((error: unknown) => { if (active.current) setError(setupError(error)); });
+      } else {
+        setError(setupError(cause));
+      }
     } finally {
       if (active.current) setSending(null);
     }
@@ -351,11 +371,14 @@ function AdminMcpSetup() {
               <h3 id="tools-heading" className="text-base font-semibold">2 · Available tools</h3>
               <div className="flex flex-col items-end gap-2">
                 <button type="button" className="btn btn-sm btn-outline w-36"
-                  disabled={busy || !canInvoke || !server.available ||
+                  disabled={busy || !!retryAt || !canInvoke || !server.available ||
                     (individual ? connection?.status !== "connected" : server.credential.required && !server.key_configured)}
                   onClick={() => { void act("refresh"); }}>
                   <RefreshCw className="h-4 w-4" aria-hidden /> Refresh tools
                 </button>
+                {retryAt && <p role="status" className="text-xs text-muted-foreground">
+                  Retry Refresh tools at {new Date(retryAt).toLocaleTimeString()}.
+                </p>}
                 {individual && canInvoke && <McpConnection key={selectedId} id={selectedId} status={connection?.status}
                   onRefresh={readConnection} confirmReauthorize />}
               </div>
