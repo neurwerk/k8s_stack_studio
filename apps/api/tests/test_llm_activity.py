@@ -45,9 +45,21 @@ def sample_response(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"data": [observation("one")]})
         column = filters[-1]["column"]
         if column == "input":
-            return httpx.Response(200, json={"data": [observation("one"), observation("two")]})
+            return httpx.Response(
+                200,
+                json={
+                    "data": [observation("one"), observation("two")],
+                    "meta": {"cursor": "input-next"},
+                },
+            )
         if column == "output":
-            return httpx.Response(200, json={"data": [observation("two"), observation("three")]})
+            return httpx.Response(
+                200,
+                json={
+                    "data": [observation("two"), observation("three")],
+                    "meta": {"cursor": "output-next"},
+                },
+            )
         return httpx.Response(200, json={"data": []})
     return httpx.Response(200, json={"data": [observation("one")]})
 
@@ -106,8 +118,8 @@ async def test_personal_activity_boundary(activity_api):
     result = await client.post("/api/me/llm-activity", json={})
     assert result.status_code == 200
     assert result.headers["cache-control"] == "no-store"
-    assert result.json()[0]["input"].endswith('"a full request"}]}')
-    assert result.json()[0]["metadata"] == {
+    assert result.json()["items"][0]["input"].endswith('"a full request"}]}')
+    assert result.json()["items"][0]["metadata"] == {
         "attributes.http.method": "POST",
         "attributes.http.status": 200,
     }
@@ -127,7 +139,8 @@ async def test_personal_activity_boundary(activity_api):
             "type": "llm",
         },
     )
-    assert [item["id"] for item in result.json()] == ["one", "two", "three"]
+    assert [item["id"] for item in result.json()["items"]] == ["one", "two", "three"]
+    assert result.json()["cursor"] is None
     for request, column in zip(calls, ("input", "output"), strict=True):
         filters = json.loads(request.url.params["filter"])
         assert {(part["column"], part["operator"]) for part in filters} == {
@@ -152,6 +165,109 @@ async def test_personal_activity_boundary(activity_api):
     assert calls == []
 
 
+@pytest.mark.parametrize("classification", [False, True])
+async def test_native_browsing_continuation_keeps_owner_window_and_filters(
+    activity_api, classification
+):
+    client, calls, state = activity_api
+    filters = {"entry_mode": "api"} if classification else {"type": "llm"}
+    rows = [observation(str(index)) for index in range(10)]
+    if classification:
+        rows[0]["type"] = "TOOL"
+        for row in rows:
+            row["metadata"] = {"neurwerk.entry_mode": "api"}
+    state["result"] = httpx.Response(200, json={"data": rows, "meta": {"cursor": "native-next"}})
+    first = await client.post("/api/me/llm-activity", json=filters)
+    assert first.status_code == 200
+    page = first.json()
+    initial_params = dict(calls[-1].url.params)
+    last = observation("last")  # Same timestamp as every first-page record.
+    if classification:
+        last["metadata"] = {"neurwerk.entry_mode": "api"}
+    state["result"] = httpx.Response(200, json={"data": [last], "meta": {"cursor": None}})
+    second = await client.post(
+        "/api/me/llm-activity",
+        json={**filters, **{key: page[key] for key in ("start", "end", "cursor")}},
+    )
+    assert second.status_code == 200
+    assert second.json()["cursor"] is None
+    assert [row["id"] for row in page["items"] + second.json()["items"]] == [
+        *map(str, range(10)),
+        "last",
+    ]
+    assert second.json()["start"] == page["start"]
+    assert second.json()["end"] == page["end"]
+    assert dict(calls[-1].url.params) == {**initial_params, "cursor": "native-next"}
+    if classification:
+        upstream_filters = json.loads(initial_params["filter"])
+        assert upstream_filters[0]["value"] == "self"
+        assert upstream_filters[1]["value"] == ["GENERATION", "TOOL"]
+        assert upstream_filters[-1]["key"] == "neurwerk.entry_mode"
+    else:
+        assert initial_params["userId"] == "self"
+        assert initial_params["type"] == "GENERATION"
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["cursor", "owner", "type", "classification", "start", "end", "missing-dates", "query"],
+)
+async def test_invalid_continuation_never_reaches_langfuse(activity_api, change):
+    client, calls, state = activity_api
+    state["result"] = httpx.Response(200, json={"data": [], "meta": {"cursor": "native-next"}})
+    first = await client.post(
+        "/api/me/llm-activity",
+        json={"start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z"},
+    )
+    assert first.status_code == 200
+    body = {key: first.json()[key] for key in ("start", "end", "cursor")}
+    if change == "owner":
+        state["principal"] = StudioPrincipal("other", frozenset({"studio-user"}), frozenset(), {})
+    elif change == "missing-dates":
+        del body["start"]
+        del body["end"]
+    else:
+        updates = {
+            "cursor": {"cursor": f"altered-{body['cursor']}"},
+            "type": {"type": "mcp"},
+            "classification": {"entry_mode": "api"},
+            "start": {"start": "2026-10-01T00:00:01Z"},
+            "end": {"end": "2026-10-02T00:00:01Z"},
+            "query": {"q": "search"},
+        }
+        body.update(updates[change])
+    calls.clear()
+    response = await client.post("/api/me/llm-activity", json=body)
+    assert response.status_code == 422
+    assert calls == []
+
+
+@pytest.mark.parametrize("failure", ["other-owner", "oversized-page", "repeated-cursor"])
+async def test_continuation_rejects_unsafe_or_nonprogressing_upstream_page(activity_api, failure):
+    client, calls, state = activity_api
+    state["result"] = httpx.Response(
+        200, json={"data": [observation("one")], "meta": {"cursor": "native-next"}}
+    )
+    first = await client.post("/api/me/llm-activity", json={})
+    assert first.status_code == 200
+    page = first.json()
+    if failure == "other-owner":
+        payload = {"data": [observation("private", owner="other")]}
+    elif failure == "oversized-page":
+        payload = {"data": [observation(str(index)) for index in range(11)]}
+    else:
+        payload = {"data": [observation("two")], "meta": {"cursor": "native-next"}}
+    state["result"] = httpx.Response(200, json=payload)
+    calls.clear()
+    response = await client.post(
+        "/api/me/llm-activity",
+        json={key: page[key] for key in ("start", "end", "cursor")},
+    )
+    assert response.status_code == 502
+    assert "private" not in response.text
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     "source,billing", [("company", "company_api"), ("caller_supplied", "personal_api")]
 )
@@ -167,7 +283,7 @@ async def test_historical_credential_metadata_remains_readable(activity_api, sou
     state["result"] = httpx.Response(200, json={"data": [row]})
     result = await client.post("/api/me/llm-activity", json={})
     assert result.status_code == 200
-    metadata = result.json()[0]["gateway"]
+    metadata = result.json()["items"][0]["gateway"]
     assert metadata["provider_credential_source"] is None
     assert metadata["target_credential_mode"] == "unknown"
     assert metadata["billing_classification"] == "unknown"
@@ -229,8 +345,8 @@ async def test_classified_activity_stays_self_only_and_allowlisted(
         },
     )
     assert result.status_code == 200
-    assert len(result.json()) == 1  # Search branches return the same observation, deduplicated.
-    item = result.json()[0]
+    assert len(result.json()["items"]) == 1  # Search branches deduplicate the same observation.
+    item = result.json()["items"][0]
     assert item["gateway"]["billing_classification"] == "unknown"
     assert item["gateway"]["provider_credential_source"] == source
     assert item["gateway"]["target_credential_mode"] == target
@@ -306,7 +422,7 @@ async def test_historical_activity_does_not_turn_reported_zero_into_free(activit
     state["result"] = httpx.Response(200, json={"data": [row]})
     response = await client.post("/api/me/llm-activity", json={})
     assert response.status_code == 200
-    item = response.json()[0]
+    item = response.json()["items"][0]
     assert item["tokens"] == item["costUsd"] == 0
     assert item["accounting"]["tokens"]["state"] == "unknown"
     assert item["accounting"]["cost_usd"]["complete_total"] is None
@@ -316,6 +432,40 @@ async def test_historical_activity_does_not_turn_reported_zero_into_free(activit
     assert item["gateway"]["dispatch_attempted"] is None
     assert item["gateway"]["dispatch_binding_id"] is None
     assert item["gateway"]["dispatch_destination_id"] is None
+
+
+@pytest.mark.parametrize(
+    "flag, expected",
+    [(True, "Error"), (False, "Completed"), ("true", "Error"), ("false", "Completed")],
+)
+async def test_mcp_recorded_error_flag_takes_precedence(activity_api, flag, expected):
+    client, _, state = activity_api
+    row = observation("tool-result")
+    row.update(
+        type="TOOL",
+        level="DEFAULT",
+        statusMessage="Completed" if expected == "Error" else "Error",
+        metadata={"attributes.langfuse.observation.output.isError": flag},
+    )
+    state["result"] = httpx.Response(200, json={"data": [row]})
+    response = await client.post("/api/me/llm-activity", json={"type": "mcp"})
+    assert response.status_code == 200
+    assert response.json()["items"][0]["status"] == expected
+
+
+async def test_mcp_unrecognized_error_flag_preserves_message(activity_api):
+    client, _, state = activity_api
+    row = observation("tool-result")
+    row.update(
+        type="TOOL",
+        level="DEFAULT",
+        statusMessage="Connection refused",
+        metadata={"attributes.langfuse.observation.output.isError": "unknown"},
+    )
+    state["result"] = httpx.Response(200, json={"data": [row]})
+    response = await client.post("/api/me/llm-activity", json={"type": "mcp"})
+    assert response.status_code == 200
+    assert response.json()["items"][0]["status"] == "Connection refused"
 
 
 async def test_mcp_status_redacts_credentials_without_losing_error_context(activity_api):
@@ -333,7 +483,7 @@ async def test_mcp_status_redacts_credentials_without_losing_error_context(activ
     state["result"] = httpx.Response(200, json={"data": [row]})
     response = await client.post("/api/me/llm-activity", json={"type": "mcp"})
     assert response.status_code == 200
-    status = response.json()[0]["status"]
+    status = response.json()["items"][0]["status"]
     assert "Connection refused" in status
     assert "retry after reconnecting" in status
     assert "tool.example" in status
@@ -355,4 +505,4 @@ async def test_mcp_status_without_message_preserves_level_fallback(activity_api,
     state["result"] = httpx.Response(200, json={"data": [row]})
     response = await client.post("/api/me/llm-activity", json={"type": "mcp"})
     assert response.status_code == 200
-    assert response.json()[0]["status"] == expected
+    assert response.json()["items"][0]["status"] == expected
