@@ -41,10 +41,18 @@ export interface ActivityFilters extends GatewayFilters {
   type?: ActivityType;
   start?: string;
   end?: string;
+  cursor?: string;
 }
 
-/** The server derives the owner from the token and always returns at most ten. */
-export function fetchLlmActivity(filters: ActivityFilters): Promise<Activity[]> {
-  const { q, ...rest } = filters;
-  return apiPost<ActivityFilters, Activity[]>("/me/llm-activity", { q, ...gatewayParams(rest) });
+export interface ActivityPage {
+  items: Activity[];
+  cursor: string | null;
+  start: string;
+  end: string;
+}
+
+/** The server derives the owner and returns at most ten records per page. */
+export function fetchLlmActivity(filters: ActivityFilters): Promise<ActivityPage> {
+  const { q, cursor, ...rest } = filters;
+  return apiPost<ActivityFilters, ActivityPage>("/me/llm-activity", { q, cursor, ...gatewayParams(rest) });
 }

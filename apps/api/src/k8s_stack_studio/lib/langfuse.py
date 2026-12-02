@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 from datetime import UTC, datetime
@@ -19,6 +20,10 @@ ObservationType = Literal["GENERATION", "TOOL"]
 
 class LangfuseReadError(Exception):
     """An upstream read or ownership validation failed."""
+
+
+class InvalidActivityCursorError(Exception):
+    """A continuation does not belong to this caller and exact browsing window."""
 
 
 class Observation(BaseModel):
@@ -87,6 +92,16 @@ class ToolCall(BaseModel):
 
 Activity = Exchange | ToolCall
 
+
+class ActivityPage(BaseModel):
+    """One bounded page; explicit dates freeze the browsing window."""
+
+    items: list[Activity]
+    cursor: str | None = None
+    start: AwareDatetime
+    end: AwareDatetime
+
+
 _SECRET_KEY = re.compile(
     r"(?:^|[._-])(?:authorization|cookie|password|secret|credential|apikey|api[._-]?key|"
     r"access[_-]?token|refresh[_-]?token|id[_-]?token|jwt[._-]sub)(?:$|[._-])",
@@ -136,10 +151,17 @@ def _safe_metadata(value: object, key: str = "") -> object:
     return value
 
 
+class _PageMetadata(BaseModel):
+    """The native Langfuse continuation is opaque and size bounded."""
+
+    cursor: StrictStr | None = Field(default=None, min_length=1, max_length=4096)
+
+
 class _Page(BaseModel):
-    """Langfuse observation page; discard pagination after a bounded read."""
+    """Langfuse observation page with native continuation."""
 
     data: list[Observation]
+    meta: _PageMetadata = Field(default_factory=_PageMetadata)
 
 
 def _recorded_content(value: str | None, metadata: dict[str, Any], prefix: str) -> str | None:
@@ -211,7 +233,7 @@ def _activity(row: Observation) -> Activity:
         return Exchange.model_validate(recorded)
     tool = metadata.get("mcp.tool") or metadata.get("attributes.gen_ai.tool.name") or row.name
     server = metadata.get("mcp.server") or metadata.get("attributes.mcp.target")
-    error = metadata.get("attributes.langfuse.observation.output.isError")
+    error = row.metadata.get("attributes.langfuse.observation.output.isError")
     status = (
         "Error"
         if error is True or error == "true"
@@ -255,7 +277,32 @@ class LangfuseClient:
         """Keep project credentials exclusively inside the API process."""
         self._url = f"{base_url.rstrip('/')}/api/public/v2/observations"
         self._auth = httpx.BasicAuth(public_key, secret_key)
+        self._cursor_key = secret_key.encode()
         self._client = client
+
+    def _cursor_signature(
+        self,
+        cursor: str,
+        user_id: str,
+        start: datetime,
+        end: datetime,
+        types: list[str],
+        filters: GatewayFilters,
+    ) -> str:
+        """Bind native continuation to its verified owner and unchanged query."""
+        context = json.dumps(
+            [
+                "studio-activity-v1",
+                cursor,
+                user_id,
+                start.isoformat(),
+                end.isoformat(),
+                types,
+                filters.attributes(),
+            ],
+            sort_keys=True,
+        )
+        return hmac.digest(self._cursor_key, context.encode(), "sha256").hex()
 
     async def _page(
         self,
@@ -266,12 +313,15 @@ class LangfuseClient:
         column: str | None,
         query: str,
         filters: GatewayFilters,
-    ) -> list[Observation]:
+        cursor: str | None = None,
+    ) -> _Page:
         """Create *all* upstream conditions on the server, including the owner."""
         params: dict[str, str | int] = {
             "fields": "core,basic,io,model,metadata,usage",
             "limit": 10,
         }
+        if cursor:
+            params["cursor"] = cursor
         attributes = filters.attributes()
         if column is None and len(types) == 1 and not attributes:
             params.update(
@@ -332,7 +382,7 @@ class LangfuseClient:
             page = _Page.model_validate(response.json())
         except (httpx.HTTPError, ValueError) as exc:
             raise LangfuseReadError from exc
-        if len(page.data) > 10:
+        if len(page.data) > 10 or (cursor and page.meta.cursor == cursor):
             raise LangfuseReadError
         for row in page.data:
             if (
@@ -343,7 +393,7 @@ class LangfuseClient:
                 or any(row.metadata.get(key) != value for key, value in attributes.items())
             ):
                 raise LangfuseReadError
-        return page.data
+        return page
 
     async def recent(
         self,
@@ -353,14 +403,33 @@ class LangfuseClient:
         query: str | None,
         activity_type: ActivityType = "all",
         filters: GatewayFilters | None = None,
-    ) -> list[Activity]:
-        """Return ten newest matching, owner-checked generations and/or MCP calls."""
+        cursor: str | None = None,
+    ) -> ActivityPage:
+        """Page browsing with native cursors; text search stays bounded to ten results."""
         types = {"all": ["GENERATION", "TOOL"], "llm": ["GENERATION"], "mcp": ["TOOL"]}[
             activity_type
         ]
         filters = filters or GatewayFilters()
+        upstream_cursor = None
+        if cursor:
+            upstream_cursor, separator, signature = cursor.rpartition(".")
+            expected = self._cursor_signature(upstream_cursor, user_id, start, end, types, filters)
+            if (
+                query
+                or not separator
+                or not upstream_cursor
+                or not hmac.compare_digest(signature, expected)
+            ):
+                raise InvalidActivityCursorError
+        next_cursor = None
         if not query:
-            rows = await self._page(user_id, start, end, types, None, "", filters)
+            page = await self._page(user_id, start, end, types, None, "", filters, upstream_cursor)
+            rows = page.data
+            if page.meta.cursor:
+                signature = self._cursor_signature(
+                    page.meta.cursor, user_id, start, end, types, filters
+                )
+                next_cursor = f"{page.meta.cursor}.{signature}"
         else:
             # Langfuse combines filters with AND. Search each content field separately.
             rows = []
@@ -368,11 +437,15 @@ class LangfuseClient:
                 if column == "metadata" and activity_type == "llm":
                     continue
                 search_types = ["TOOL"] if column == "metadata" else types
-                rows.extend(
-                    await self._page(user_id, start, end, search_types, column, query, filters)
-                )
+                page = await self._page(user_id, start, end, search_types, column, query, filters)
+                rows.extend(page.data)
             rows = list({row.id: row for row in rows}.values())
-        return [
-            _activity(row)
-            for row in sorted(rows, key=lambda item: item.start_time, reverse=True)[:10]
-        ]
+        return ActivityPage(
+            items=[
+                _activity(row)
+                for row in sorted(rows, key=lambda item: item.start_time, reverse=True)[:10]
+            ],
+            cursor=next_cursor,
+            start=start,
+            end=end,
+        )

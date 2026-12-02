@@ -143,6 +143,7 @@ function ActivityView() {
   const [type, setType] = useState<ActivityType>("all");
   const [gatewayFilters, setGatewayFilters] = useState<GatewayFilters>({});
   const [items, setItems] = useState<Activity[]>([]);
+  const [nextPage, setNextPage] = useState<ActivityFilters | null>(null);
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [fullPayloadRows, setFullPayloadRows] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -173,16 +174,34 @@ function ActivityView() {
     });
   };
 
-  const search = async (filters: ActivityFilters): Promise<void> => {
+  const resetResults = () => {
+    requestNumber.current += 1;
+    setNextPage(null);
+    setItems([]);
+    setLoading(false);
+    setError(null);
+  };
+
+  const search = async (filters: ActivityFilters, append = false): Promise<void> => {
     const current = ++requestNumber.current;
     setLoading(true);
-    setItems([]);
-    setExpandedRows(new Set());
-    setFullPayloadRows(new Set());
+    if (!append) {
+      setItems([]);
+      setNextPage(null);
+      setExpandedRows(new Set());
+      setFullPayloadRows(new Set());
+    }
     setError(null);
     try {
       const result = await fetchLlmActivity(filters);
-      if (requestNumber.current === current) setItems(result);
+      if (requestNumber.current === current) {
+        setItems((previous) => append
+          ? [...new Map([...previous, ...result.items].map((item) => [item.id, item])).values()]
+          : result.items);
+        setNextPage(result.cursor ? {
+          ...filters, start: result.start, end: result.end, cursor: result.cursor,
+        } : null);
+      }
     } catch {
       if (requestNumber.current === current) setError("Unable to load activity. Please try again.");
     } finally {
@@ -194,7 +213,12 @@ function ActivityView() {
     const current = ++requestNumber.current;
     void fetchLlmActivity({ q: "" })
       .then((result) => {
-        if (requestNumber.current === current) setItems(result);
+        if (requestNumber.current === current) {
+          setItems(result.items);
+          setNextPage(result.cursor ? {
+            q: "", start: result.start, end: result.end, cursor: result.cursor,
+          } : null);
+        }
       })
       .catch(() => {
         if (requestNumber.current === current) setError("Unable to load activity. Please try again.");
@@ -214,7 +238,8 @@ function ActivityView() {
         </span>
       </div>
       <p className="mb-4 text-sm text-muted-foreground">
-        Your 10 most recent matching LLM exchanges and MCP calls. Result previews show recorded
+        Browse your LLM exchanges and MCP calls, ten entries at a time. Text searches show only
+        the ten most recent matches. Result previews show recorded
         responses; matching session IDs share a text color. Expand a row for recorded details.
         Generic application activity is unavailable until a supported producer exists. These records are not a complete conversation or retry history.
       </p>
@@ -244,33 +269,33 @@ function ActivityView() {
             Query
             <input className="input input-bordered w-full bg-base-100 text-sm" type="search"
               maxLength={200} placeholder="Model content or MCP query…" value={query}
-              onChange={(event) => { setQuery(event.target.value); }} />
+              onChange={(event) => { resetResults(); setQuery(event.target.value); }} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             Activity type
             <select className="select select-bordered w-full bg-base-100 text-sm" value={type}
-              onChange={(event) => { setType(event.target.value as ActivityType); }}>
+              onChange={(event) => { resetResults(); setType(event.target.value as ActivityType); }}>
               <option value="all">LLM and MCP</option>
               <option value="llm">LLM</option>
               <option value="mcp">MCP</option>
             </select>
           </label>
         </div>
-        <GatewayClassificationFilters value={gatewayFilters} onChange={setGatewayFilters} />
+        <GatewayClassificationFilters value={gatewayFilters} onChange={(value) => { resetResults(); setGatewayFilters(value); }} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,18rem)_minmax(14rem,18rem)_auto]">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             From (local time)
             <input className="input input-bordered w-full bg-base-100 text-sm" type="datetime-local"
-              value={start} onChange={(event) => { setStart(event.target.value); }} />
+              value={start} onChange={(event) => { resetResults(); setStart(event.target.value); }} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             To (local time)
             <input className="input input-bordered w-full bg-base-100 text-sm" type="datetime-local"
-              value={end} onChange={(event) => { setEnd(event.target.value); }} />
+              value={end} onChange={(event) => { resetResults(); setEnd(event.target.value); }} />
           </label>
           <button className="btn btn-primary w-fit self-end justify-self-start" type="submit" disabled={loading}>Search</button>
         </div>
-        <p className="text-xs text-muted-foreground">Time range: up to 90 days. Blank dates search the last 90 days. Search matches model input/output and recorded MCP queries.</p>
+        <p className="text-xs text-muted-foreground">Time range: up to 90 days. Blank dates search the last 90 days. Text search matches model input/output and recorded MCP queries, limited to ten results. Clear the query to browse more entries.</p>
       </form>
 
       {error && <p role="alert" className="alert alert-error mb-4 text-sm">{error}</p>}
@@ -436,6 +461,12 @@ function ActivityView() {
           </tbody>
         </table>
       </div>
+      {nextPage && (
+        <button className="btn btn-outline mt-4" type="button" disabled={loading}
+          onClick={() => { void search(nextPage, true); }}>
+          {loading ? "Loading…" : "Load more"}
+        </button>
+      )}
     </div>
   );
 }
