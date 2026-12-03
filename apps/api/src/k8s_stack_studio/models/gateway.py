@@ -49,6 +49,9 @@ class GatewayEndpoint(GatewayModel):
     )
     identity_header: Literal["Authorization", "Authorization-Neurwerk", "Proxy-Authorization"]
     provider_credential_source: CredentialSource
+    projection_destination_ids: list[Identifier] | None = Field(
+        default=None, max_length=256, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def fixed_credentials(self) -> Self:
@@ -62,6 +65,13 @@ class GatewayEndpoint(GatewayModel):
         )
         if self.identity_header != expected or (
             self.entry_mode == "forward_proxy" and self.provider_credential_source != "override"
+        ):
+            raise GatewayDocumentError
+        projection = self.projection_destination_ids
+        if projection is not None and (
+            self.entry_mode != "api"
+            or self.provider_credential_source != "none"
+            or len(set(projection)) != len(projection)
         ):
             raise GatewayDocumentError
         return self
@@ -171,6 +181,19 @@ class GatewayEntry(GatewayModel):
     # Published configuration only, never runtime credential or billing evidence.
     global_credential_status: Literal["disabled", "missing", "configured"] | None = None
 
+    def model_ids_on(self, route_id: str) -> list[str]:
+        """Return the models on an already entitlement-filtered route."""
+        route = next((route for route in self.routes if route.id == route_id), None)
+        if route is None:
+            return []
+        if route.projection_destination_ids is not None:
+            return route.projection_destination_ids
+        return [
+            item.id
+            for item in self.destinations
+            if item.kind == "model" and route_id in item.endpoint_ids
+        ]
+
 
 class GatewayCatalog(GatewayModel):
     """One effective catalog, with validated references and stable identities."""
@@ -243,10 +266,16 @@ class GatewayCatalog(GatewayModel):
         )
         if len(providers) > 256 or len({entry.id for entry in entries}) != len(entries):
             raise GatewayDocumentError
+        self_hosted_entries = {entry.id for entry in self.self_hosted_api_providers}
+        self_hosted_models = {
+            item.id
+            for entry in self.self_hosted_api_providers
+            for item in entry.destinations
+            if item.kind == "model"
+        }
         routes: dict[str, GatewayEndpoint] = {}
         for entry in entries:
-            owned = {route.id for route in entry.routes}
-            if len(owned) != len(entry.routes):
+            if len({route.id for route in entry.routes}) != len(entry.routes):
                 raise GatewayDocumentError
             for route in entry.routes:
                 previous = routes.get(route.id)
@@ -255,11 +284,19 @@ class GatewayCatalog(GatewayModel):
                 ):
                     raise GatewayDocumentError
                 routes[route.id] = route
+            owned = {route.id for route in entry.routes if route.projection_destination_ids is None}
             if sum(item.kind == "model" for item in entry.destinations) > 100:
                 raise GatewayDocumentError
             if any(
                 not set(item.endpoint_ids) <= owned or item.provider_id != entry.provider_id
                 for item in entry.destinations
+            ) or any(
+                route.projection_destination_ids is not None
+                and (
+                    entry.id not in self_hosted_entries
+                    or not set(route.projection_destination_ids) <= self_hosted_models
+                )
+                for route in entry.routes
             ):
                 raise GatewayDocumentError
         profiles = {item.id for item in self.profiles}

@@ -85,25 +85,20 @@ async def models(
     permissions = await _permissions(request, settings, entry.id)
     if "llm:invoke" not in permissions:
         raise HTTPException(403, "Model access denied", headers=NO_STORE)
-    route = next(route for route in entry.routes if route.id == route_id)
-    selected = route.provider_credential_source
     permitted = _entitled(catalog, permissions)
-    destinations = next(
+    visible_entry = next(
         (
-            item.destinations
+            item
             for entries in permitted.groups().values()
             for item in entries
             if item.id == entry.id
         ),
-        [],
+        None,
     )
+    model_ids = visible_entry.model_ids_on(route_id) if visible_entry is not None else []
     data = [
-        {"id": item.id, "object": "model", "created": 0, "owned_by": "neurwerk"}
-        for item in destinations
-        if item.kind == "model"
-        and any(mode.source == selected for mode in item.credential_modes)
-        and (selected != "global" or entry.global_credential_status == "configured")
-        and route_id in item.endpoint_ids
+        {"id": model_id, "object": "model", "created": 0, "owned_by": "neurwerk"}
+        for model_id in model_ids
     ]
     if model is None:
         return JSONResponse({"object": "list", "data": data}, headers=NO_STORE)

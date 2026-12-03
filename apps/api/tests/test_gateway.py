@@ -186,6 +186,64 @@ def test_environment_path_contract(monkeypatch):
 
 
 async def test_gateway_authorization_and_entitlement(projection):
+    published = catalog()
+    self_hosted = published["self-hosted-api-providers"]
+    aggregate = {
+        "id": "api-self-hosted",
+        "url": "https://gateway.example.test/self-hosted/api/v1",
+        "entry_mode": "api",
+        "caller_auth_modes": ["neurwerk_bearer"],
+        "identity_header": "Authorization",
+        "provider_credential_source": "none",
+    }
+    for binding, model_id, profile in (
+        ("local", "local/example-chat", "openai-chat-completions-v1"),
+        ("whisper", "self-hosted/stt-general", "openai-audio-transcriptions-v1"),
+    ):
+        self_hosted.append(
+            {
+                "id": binding,
+                "display_name": binding,
+                "provider_id": None,
+                "routes": [
+                    {
+                        **aggregate,
+                        "id": f"api-{binding}",
+                        "url": f"https://gateway.example.test/{binding}/api/v1",
+                    }
+                ],
+                "destinations": [
+                    {
+                        "id": model_id,
+                        "kind": "model",
+                        "display_name": binding,
+                        "endpoint_ids": [f"api-{binding}"],
+                        "profile_ids": [profile],
+                        "required_permissions": ["llm:invoke", f"model:{model_id}:invoke"],
+                        "credential_modes": [{"source": "none", "required_permissions": []}],
+                    }
+                ],
+            }
+        )
+        published["profiles"].append(
+            {"id": profile, "revision": "1", "operations": [], "limitations": []}
+        )
+    self_hosted.append(
+        {
+            "id": "self-hosted",
+            "display_name": "Self-hosted",
+            "provider_id": None,
+            "routes": [
+                {
+                    **aggregate,
+                    "projection_destination_ids": ["local/example-chat", "self-hosted/stt-general"],
+                }
+            ],
+            "destinations": [],
+        }
+    )
+    Path(projection.gateway_catalog_file).write_text(json.dumps(published))
+
     state = {"principal": None}
     app = FastAPI()
     app.include_router(router)
@@ -247,6 +305,26 @@ async def test_gateway_authorization_and_entitlement(projection):
         ):
             assert personal["catalog"][key] == []
         assert personal["status"]["endpoints"] == personal["status"]["profiles"] == []
+
+        state["principal"] = StudioPrincipal(
+            "self",
+            frozenset({"studio-user"}),
+            frozenset({"llm:invoke", "model:local/example-chat:invoke"}),
+            {},
+        )
+        response = await client.get("/api/gateway")
+        assert response.status_code == 200
+        data = response.json()["catalog"]
+        entries = data["self-hosted-api-providers"]
+        assert [entry["id"] for entry in entries] == ["local", "self-hosted"]
+        assert entries[1]["routes"] == [
+            {**aggregate, "projection_destination_ids": ["local/example-chat"]}
+        ]
+        assert entries[1]["destinations"] == []
+        assert [item["id"] for entry in entries for item in entry["destinations"]] == [
+            "local/example-chat"
+        ]
+        assert [profile["id"] for profile in data["profiles"]] == ["openai-chat-completions-v1"]
 
 
 @pytest.mark.parametrize(
