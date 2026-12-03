@@ -33,7 +33,7 @@ const jsonBody = (properties: Record<string, unknown>, required: string[] = [], 
   content: { "application/json": { schema: { type: "object", properties, required }, ...(example ? { example } : {}) } },
 });
 
-function operations(destinations: GatewayDestination[], catalogProfiles: GatewayProfile[]): ApiOperation[] {
+function operations(destinations: GatewayDestination[], catalogProfiles: GatewayProfile[], projected: boolean): ApiOperation[] {
   const profiles = new Set(destinations.flatMap((destination) => destination.profile_ids));
   const supports = (profileId: string, operationId: string) => catalogProfiles.some((profile) => profile.id === profileId &&
     profile.operations.some((operation) => operation.id === operationId && operation.support !== "unsupported"));
@@ -45,19 +45,22 @@ function operations(destinations: GatewayDestination[], catalogProfiles: Gateway
     ];
   }
   const result: ApiOperation[] = [];
-  if (profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "list")) {
+  if (projected || (profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "list"))) {
     result.push({ method: "get", path: "/models", summary: "List permitted models" });
   }
-  if (profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "retrieve")) {
+  if (projected || (profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "retrieve"))) {
     result.push({ method: "get", path: "/models/{model}", summary: "Retrieve a permitted model" });
   }
   const models = destinations.filter((destination) => destination.kind === "model").map((destination) => destination.model ?? destination.id);
    const model = { type: "string", enum: models, description: "Model ID available on this binding. Access still depends on your permissions." };
   const sampleModel = models[0] ?? "select-a-model";
   if (profiles.has("openai-chat-completions-v1") && supports("openai-chat-completions-v1", "create")) {
+    const chatModels = destinations.filter((destination) => destination.kind === "model" &&
+      destination.profile_ids.includes("openai-chat-completions-v1"))
+      .map((destination) => projected ? destination.id : destination.model ?? destination.id);
     result.push({ method: "post", path: "/chat/completions", summary: "Create a chat completion",
-       body: jsonBody({ model, messages: { type: "array", minItems: 1, description: "Conversation in order, including the user's prompt and any prior turns.", items: { type: "object", properties: { role: { type: "string", enum: ["system", "developer", "user", "assistant", "tool"], description: "Who sent this message; use user for a new prompt." }, content: { type: "string", minLength: 1, description: "Text of this message." } }, required: ["role", "content"] } }, stream: { type: "boolean", default: false, description: "Return incremental events instead of one complete response when supported." }, temperature: { type: "number", minimum: 0, maximum: 2, description: "Sampling randomness; lower values usually give more consistent output. Provider support varies." }, top_p: { type: "number", minimum: 0, maximum: 1, description: "Nucleus-sampling cutoff; provider support varies. Usually tune this or temperature, not both." }, max_completion_tokens: { type: "integer", minimum: 1, description: "Upper limit on tokens generated in the completion, subject to model and provider limits." } }, ["model", "messages"],
-        { model: sampleModel, messages: [{ role: "user", content: "Say hello briefly." }], stream: false }) });
+       body: jsonBody({ model: { ...model, enum: chatModels }, messages: { type: "array", minItems: 1, description: "Conversation in order, including the user's prompt and any prior turns.", items: { type: "object", properties: { role: { type: "string", enum: ["system", "developer", "user", "assistant", "tool"], description: "Who sent this message; use user for a new prompt." }, content: { type: "string", minLength: 1, description: "Text of this message." } }, required: ["role", "content"] } }, stream: { type: "boolean", default: false, description: "Return incremental events instead of one complete response when supported." }, temperature: { type: "number", minimum: 0, maximum: 2, description: "Sampling randomness; lower values usually give more consistent output. Provider support varies." }, top_p: { type: "number", minimum: 0, maximum: 1, description: "Nucleus-sampling cutoff; provider support varies. Usually tune this or temperature, not both." }, max_completion_tokens: { type: "integer", minimum: 1, description: "Upper limit on tokens generated in the completion, subject to model and provider limits." } }, ["model", "messages"],
+         { model: chatModels[0] ?? "select-a-model", messages: [{ role: "user", content: "Say hello briefly." }], stream: false }) });
   }
   if ((profiles.has("openai-responses-v1") && supports("openai-responses-v1", "create")) ||
     (profiles.has("openai-codex-responses-v1") && supports("openai-codex-responses-v1", "create"))) {
@@ -79,6 +82,9 @@ function operations(destinations: GatewayDestination[], catalogProfiles: Gateway
 
 function endpointSpec(view: GatewayView) {
   const paths: Record<string, Record<string, unknown>> = {};
+  const selfHostedModels = new Map(view.catalog["self-hosted-api-providers"].flatMap((entry) =>
+    entry.destinations.filter((destination) => destination.kind === "model")
+      .map((destination) => [destination.id, destination] as const)));
   const tags = groups.map(([, name]) => ({ name }));
   const securitySchemes: Record<string, object> = {
     NeurwerkKey: {
@@ -99,8 +105,11 @@ function endpointSpec(view: GatewayView) {
         const tag = title;
         const url = new URL(route.url);
         const basePath = url.pathname.replace(/\/$/, "");
-        const destinations = entry.destinations.filter((destination) => destination.endpoint_ids.includes(route.id) &&
-          destination.credential_modes.some((mode) => mode.source === route.provider_credential_source));
+        const projection = route.projection_destination_ids;
+        const destinations = projection
+          ? projection.map((id) => selfHostedModels.get(id)).filter((destination) => destination !== undefined)
+          : entry.destinations.filter((destination) => destination.endpoint_ids.includes(route.id) &&
+            destination.credential_modes.some((mode) => mode.source === route.provider_credential_source));
         if (!destinations.length || (route.provider_credential_source === "global" && entry.global_credential_status !== "configured")) continue;
         const identityScheme = route.identity_header === "Authorization-Neurwerk" ? "NeurwerkOverrideKey" : "NeurwerkKey";
         const profileIds = new Set(destinations.flatMap((destination) => destination.profile_ids));
@@ -127,9 +136,9 @@ function endpointSpec(view: GatewayView) {
               : `Required for invocation on this override endpoint, not model discovery.${keyPage ? ` [Create an API key](${keyPage}).` : ""} An invalid key does not fall back to the global credential.`,
           };
         }
-        for (const operation of operations(destinations, view.catalog.profiles)) {
+        for (const operation of operations(destinations, view.catalog.profiles, projection !== undefined)) {
           const path = operation.path === "/responses" && basePath.endsWith("/responses") ? basePath : `${basePath}${operation.path}`;
-          const parameters = [...(operation.parameters ?? []), ...(operation.path === "/models/{model}" ? [{ name: "model", in: "path", required: true, schema: { type: "string", enum: destinations.filter((destination) => destination.kind === "model").map((destination) => destination.model ?? destination.id) } }] : [])];
+          const parameters = [...(operation.parameters ?? []), ...(operation.path === "/models/{model}" ? [{ name: "model", in: "path", required: true, schema: { type: "string", enum: projection ?? destinations.filter((destination) => destination.kind === "model").map((destination) => destination.model ?? destination.id) } }] : [])];
           paths[path] ??= {};
           paths[path][operation.method] = {
             tags: [tag], summary: `${entry.display_name} · ${route.provider_credential_source} · ${operation.summary}`,

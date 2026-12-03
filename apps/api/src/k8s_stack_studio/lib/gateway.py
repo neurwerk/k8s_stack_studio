@@ -49,17 +49,20 @@ def _entitled(catalog: GatewayCatalog, permissions: frozenset[str]) -> GatewayCa
             routes = [
                 route
                 for route in entry.routes
-                if (
-                    route.provider_credential_source != "global"
-                    or entry.global_credential_status == "configured"
-                )
-                and any(
-                    route.id in item.endpoint_ids
-                    and any(
-                        mode.source == route.provider_credential_source
-                        for mode in item.credential_modes
+                if route.projection_destination_ids is not None
+                or (
+                    (
+                        route.provider_credential_source != "global"
+                        or entry.global_credential_status == "configured"
                     )
-                    for item in destinations
+                    and any(
+                        route.id in item.endpoint_ids
+                        and any(
+                            mode.source == route.provider_credential_source
+                            for mode in item.credential_modes
+                        )
+                        for item in destinations
+                    )
                 )
             ]
             destinations = [
@@ -79,7 +82,7 @@ def _entitled(catalog: GatewayCatalog, permissions: frozenset[str]) -> GatewayCa
                 for item in destinations
             ]
             destinations = [item for item in destinations if item.endpoint_ids]
-            if destinations:
+            if routes:
                 filtered.append(
                     entry.model_copy(
                         update={
@@ -95,6 +98,28 @@ def _entitled(catalog: GatewayCatalog, permissions: frozenset[str]) -> GatewayCa
                     )
                 )
         groups[name] = filtered
+    # A projected route references models that have already passed the owner entitlement check.
+    self_hosted = groups["self_hosted_api_providers"]
+    permitted_model_ids = {
+        item.id
+        for entry in self_hosted
+        for item in entry.destinations
+        if item.kind == "model" and any(mode.source == "none" for mode in item.credential_modes)
+    }
+    projected_entries = []
+    for entry in self_hosted:
+        routes = []
+        for route in entry.routes:
+            projection = route.projection_destination_ids
+            if projection is None:
+                routes.append(route)
+            elif visible := [
+                model_id for model_id in projection if model_id in permitted_model_ids
+            ]:
+                routes.append(route.model_copy(update={"projection_destination_ids": visible}))
+        if routes:
+            projected_entries.append(entry.model_copy(update={"routes": routes}))
+    groups["self_hosted_api_providers"] = projected_entries
     profiles = {
         identity
         for entries in groups.values()

@@ -10,6 +10,7 @@ export interface GatewayEndpoint {
   caller_auth_modes: ("oidc_bearer" | "neurwerk_bearer" | "proxy_basic")[];
   identity_header: "Authorization" | "Authorization-Neurwerk" | "Proxy-Authorization";
   provider_credential_source: CredentialSource;
+  projection_destination_ids?: string[];
 }
 
 export interface GatewayDestination {

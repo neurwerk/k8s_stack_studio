@@ -269,6 +269,75 @@ async def test_local_discovery_filters_and_conceals_models(tmp_path, group):
     if group != "self-hosted-api-providers":
         catalog[group] = catalog["self-hosted-api-providers"]
         catalog["self-hosted-api-providers"] = []
+    else:
+        local = catalog[group][0]
+        local["routes"][0].update(
+            url="https://gateway.example.test/local/api/v1",
+            identity_header="Authorization",
+            provider_credential_source="none",
+        )
+        for item in local["destinations"]:
+            item["profile_ids"] = ["openai-chat-completions-v1"]
+            item["credential_modes"][0]["source"] = "none"
+        self_hosted_route = {
+            "id": "api-self-hosted",
+            "url": "https://gateway.example.test/self-hosted/api/v1",
+            "entry_mode": "api",
+            "caller_auth_modes": ["neurwerk_bearer"],
+            "identity_header": "Authorization",
+            "provider_credential_source": "none",
+            "projection_destination_ids": ["local/visible", "local/hidden"],
+        }
+        catalog[group].append(
+            {
+                "id": "self-hosted",
+                "provider_id": None,
+                "display_name": "Self-hosted",
+                "routes": [self_hosted_route],
+                "destinations": [],
+            }
+        )
+        for binding, model_id, profile in (
+            ("whisper", "self-hosted/stt-general", "openai-audio-transcriptions-v1"),
+            ("docling", "self-hosted/docling-standard", "docling-convert-v1"),
+        ):
+            catalog[group].append(
+                {
+                    "id": binding,
+                    "provider_id": None,
+                    "display_name": binding,
+                    "routes": [
+                        {
+                            "id": f"api-{binding}",
+                            "url": f"https://gateway.example.test/{binding}/api/v1",
+                            "entry_mode": "api",
+                            "caller_auth_modes": ["neurwerk_bearer"],
+                            "identity_header": "Authorization",
+                            "provider_credential_source": "none",
+                        }
+                    ],
+                    "destinations": [
+                        {
+                            "id": model_id,
+                            "kind": "model",
+                            "display_name": binding,
+                            "endpoint_ids": [f"api-{binding}"],
+                            "profile_ids": [profile],
+                            "required_permissions": ["llm:invoke", f"model:{model_id}:invoke"],
+                            "credential_modes": [{"source": "none", "required_permissions": []}],
+                        }
+                    ],
+                }
+            )
+            self_hosted_route["projection_destination_ids"].append(model_id)
+        catalog["profiles"] = [
+            {"id": profile, "revision": "1", "operations": [], "limitations": []}
+            for profile in (
+                "openai-chat-completions-v1",
+                "openai-audio-transcriptions-v1",
+                "docling-convert-v1",
+            )
+        ]
     path = tmp_path / "catalog.json"
     path.write_text(json.dumps(catalog))
     app = FastAPI()
@@ -277,23 +346,27 @@ async def test_local_discovery_filters_and_conceals_models(tmp_path, group):
         gateway_catalog_file=str(path), keycloak_api_key_bridge_url="http://bridge.test"
     )
 
+    expected_binding_id = "api-local"
+    expected_bearer = "Bearer test-key"
+    permissions = [
+        "llm:invoke",
+        "model:local/visible:invoke",
+        "model:local/no-mode:invoke",
+        "model:global/visible:invoke",
+        "model:self-hosted/stt-general:invoke",
+        "model:self-hosted/docling-standard:invoke",
+    ]
+
     def verify(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/gateway/caller-permissions"
-        assert json.loads(request.content) == {"binding_id": "api-local"}
-        assert request.headers["authorization"] == "Bearer test-key"
+        assert json.loads(request.content) == {"binding_id": expected_binding_id}
+        assert request.headers["authorization"] == expected_bearer
         assert "authorization-neurwerk" not in request.headers
         assert "x-binding-id" not in request.headers
-        return httpx.Response(
-            200,
-            json={
-                "permissions": [
-                    "llm:invoke",
-                    "model:local/visible:invoke",
-                    "model:local/no-mode:invoke",
-                    "model:global/visible:invoke",
-                ]
-            },
-        )
+        assert "x-neurwerk-authorization" not in request.headers
+        assert "x-neurwerk-credential-mode" not in request.headers
+        assert "x-roles" not in request.headers
+        return httpx.Response(200, json={"permissions": permissions})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(verify)) as bridge:
         app.state.http_client = bridge
@@ -338,3 +411,58 @@ async def test_local_discovery_filters_and_conceals_models(tmp_path, group):
                 "/gateway/model-discovery/api-local/models/local%252Fvisible", headers=headers
             )
             assert encoded_twice.status_code == 404
+
+            if group == "self-hosted-api-providers":
+                legacy = await client.get(
+                    "/gateway/model-discovery/api-local/models/self-hosted%2Fstt-general",
+                    headers=headers,
+                )
+                assert (legacy.status_code, legacy.json()) == (404, hidden.json())
+
+                expected_binding_id = "self-hosted"
+                headers.update(
+                    {
+                        "X-Neurwerk-Authorization": "Bearer ignored",
+                        "X-Neurwerk-Credential-Mode": "override",
+                    }
+                )
+                aggregate = "/gateway/model-discovery/api-self-hosted/models"
+                mixed = await client.get(f"{aggregate}?binding_id=api-local", headers=headers)
+                assert mixed.status_code == 200
+                assert mixed.headers["cache-control"] == "no-store"
+                assert [item["id"] for item in mixed.json()["data"]] == [
+                    "local/visible",
+                    "self-hosted/stt-general",
+                    "self-hosted/docling-standard",
+                ]
+                for item in mixed.json()["data"]:
+                    model_id = item["id"].replace("/", "%2F")
+                    retrieved = await client.get(f"{aggregate}/{model_id}", headers=headers)
+                    assert retrieved.status_code == 200
+                    assert retrieved.headers["cache-control"] == "no-store"
+                    assert retrieved.json() == item
+
+                expected_bearer = "Bearer transcription-key"
+                headers["Authorization"] = expected_bearer
+                permissions = ["llm:invoke", "model:self-hosted/stt-general:invoke"]
+                transcription_only = await client.get(aggregate, headers=headers)
+                assert transcription_only.status_code == 200
+                assert transcription_only.headers["cache-control"] == "no-store"
+                assert transcription_only.json() == {
+                    "object": "list",
+                    "data": [mixed.json()["data"][1]],
+                }
+                retrieved = await client.get(
+                    f"{aggregate}/self-hosted%2Fstt-general", headers=headers
+                )
+                assert retrieved.status_code == 200
+                assert retrieved.headers["cache-control"] == "no-store"
+                assert retrieved.json() == transcription_only.json()["data"][0]
+                for model_id in (
+                    "local%2Fvisible",
+                    "self-hosted%2Fdocling-standard",
+                    "self-hosted%2Funknown",
+                ):
+                    concealed = await client.get(f"{aggregate}/{model_id}", headers=headers)
+                    assert (concealed.status_code, concealed.json()) == (404, hidden.json())
+                    assert concealed.headers["cache-control"] == "no-store"
