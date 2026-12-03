@@ -53,6 +53,14 @@ class GatewayEndpoint(GatewayModel):
         default=None, max_length=256, exclude_if=lambda value: value is None
     )
 
+    @field_validator("projection_destination_ids")
+    @classmethod
+    def reject_null_projection(cls, value: list[Identifier] | None) -> list[Identifier]:
+        """Only omission selects the legacy owner-scoped route."""
+        if value is None:
+            raise GatewayDocumentError
+        return value
+
     @model_validator(mode="after")
     def fixed_credentials(self) -> Self:
         """Each endpoint fixes both identity location and provider credential source."""

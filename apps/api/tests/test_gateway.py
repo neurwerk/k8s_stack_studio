@@ -243,6 +243,15 @@ async def test_gateway_authorization_and_entitlement(projection):
         }
     )
     Path(projection.gateway_catalog_file).write_text(json.dumps(published))
+    aggregate_route = self_hosted[-1]["routes"][0]
+    aggregate_route["projection_destination_ids"] = None
+    with pytest.raises(ValueError, match="projection_destination_ids"):
+        GatewayCatalog.model_validate_json(json.dumps(published))
+    aggregate_route["projection_destination_ids"] = []
+    empty_projection = GatewayCatalog.model_validate_json(json.dumps(published))
+    local, _, aggregate_entry = empty_projection.self_hosted_api_providers
+    assert "projection_destination_ids" not in local.routes[0].model_dump()
+    assert aggregate_entry.routes[0].model_dump()["projection_destination_ids"] == []
 
     state = {"principal": None}
     app = FastAPI()
