@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from k8s_stack_studio.models.downloads import DownloadEntry, DownloadId
 from k8s_stack_studio.models.mcp import McpRegistration
 
 
@@ -165,6 +166,7 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 4010
     log_level: str = "info"
+    downloads: dict[DownloadId, DownloadEntry] = Field(default_factory=dict)
 
     # PII Engine workload endpoint. The dedicated client uses the configured
     # CA and client certificate; no human request token is sent to this service.

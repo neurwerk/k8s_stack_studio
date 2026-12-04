@@ -57,7 +57,6 @@ if [[ -z "$gateway_id" ]]; then
     -s enabled=true -s publicClient=false -s standardFlowEnabled=false -i)"
 fi
 mapfile -t gateway_roles < /opt/studio-users/gateway-roles.txt
-gateway_roles+=(model:demo-model:invoke)
 gateway_role_args=()
 existing_gateway_roles="$(kc get "clients/$gateway_id/roles" -r "$realm" --fields name --format csv --noquotes)"
 for role in "${gateway_roles[@]}"; do

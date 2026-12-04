@@ -21,6 +21,7 @@ class SessionResponse(BaseModel):
     agentgateway_roles: list[str]
     notice_preferences_available: bool
     llm_logs_available: bool
+    downloads_available: bool = False
     gateway_trust_available: bool = False
     mcp_catalog_available: bool = False
     mcp_connections_available: bool = False
@@ -39,6 +40,7 @@ async def get_session(
         agentgateway_roles=sorted(principal.agentgateway_roles),
         notice_preferences_available=await schema_ready(settings.notice_dsn),
         llm_logs_available=settings.llm_logs_enabled,
+        downloads_available=bool(settings.downloads),
         gateway_trust_available=bool(settings.gateway_trust_file),
         mcp_catalog_available=settings.mcp_catalog_enabled,
         mcp_connections_available=settings.mcp_connections_enabled,

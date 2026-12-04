@@ -141,6 +141,14 @@ services:
       K8S_STUDIO_KEYCLOAK_SERVER_URL: http://keycloak:8080
       K8S_STUDIO_KEYCLOAK_REALM: studio-dev
       K8S_STUDIO_KEYCLOAK_CLIENT_ID: studio
+      K8S_STUDIO_DOWNLOADS: >-
+        {"neurwerk-record": {
+          "title": "neurwerk.record",
+          "description": "<p>Record microphone and system audio and turn meetings into speaker-labelled transcripts.</p><ul><li><a href='/download-preview/neurwerk-record-0.1.0-macos.zip'>Download for macOS · 0.1.0</a></li><li><a href='/download-preview/neurwerk-record-0.1.0-windows.zip'>Download for Windows · 0.1.0</a></li></ul><p>This preview provides sample ZIPs.</p><h3>Getting started</h3><ol><li>On macOS, open the disk image and drag neurwerk.record to Applications. On Windows, run the installer.</li><li>Open the app and enter <strong>http://localhost:3001</strong>.</li><li>Confirm your organization and recording destination, then sign in.</li></ol>"
+        }, "neurwerk-parse": {
+          "title": "neurwerk.parse",
+          "description": "<p>Convert a PDF to <strong>Markdown</strong> for editing as plain text, or to <strong>DOCX</strong> for editing in Word.</p><ul><li><a href='/download-preview/neurwerk-parse-0.1.0-macos.zip'>Download for macOS · 0.1.0</a></li><li><a href='/download-preview/neurwerk-parse-0.1.0-windows.zip'>Download for Windows · 0.1.0</a></li></ul><p>This is a fictional app. Each sample ZIP contains an example Markdown conversion, not an installer.</p>"
+        }}
       K8S_STUDIO_KEYCLOAK_API_KEY_BRIDGE_URL: http://bridge:8000
       K8S_STUDIO_PII_ENGINE_URL: https://pii-sim:8443
       K8S_STUDIO_PII_ENGINE_CA_CERT: /tls/ca.crt
@@ -202,6 +210,7 @@ services:
       - "127.0.0.1:3001:3000"
     volumes:
       - ./apps/web:/workspace/apps/web
+      - ./.dev-local/downloads:/workspace/apps/web/public/download-preview:ro
       - web-root-modules:/workspace/node_modules
       - web-modules:/workspace/apps/web/node_modules
       - web-next:/workspace/apps/web/.next

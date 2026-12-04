@@ -10,6 +10,7 @@ import ssl
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from zipfile import ZipFile
 
 root = Path(__file__).resolve().parents[1]
 secrets_dir = root / ".dev-local"
@@ -115,7 +116,7 @@ if not all((tls / name).exists() for name in required):
 
 # The local developer can view every demo destination through the real API.
 catalog = json.loads((root / "dev/gateway-catalog.json").read_text())
-permissions = set()
+permissions = {"model:demo-model:invoke"}
 for group in (
     "self-hosted-api-providers",
     "external-api-providers",
@@ -165,3 +166,22 @@ version = hashlib.sha256(pem.encode("ascii")).hexdigest()
         }],
     }],
 }, indent=2) + "\n")
+
+# Exercise normal browser downloads without distributing executable installers.
+downloads = secrets_dir / "downloads"
+downloads.mkdir(exist_ok=True)
+for platform, package in (("macos", "macOS disk image"), ("windows", "Windows installer")):
+    with ZipFile(downloads / f"neurwerk-record-0.1.0-{platform}.zip", "w") as archive:
+        archive.writestr(
+            "Installer preview.txt",
+            f"neurwerk.record 0.1.0 — {package}\n\n"
+            "This is a Studio development sample. No software is installed.\n"
+            "In a deployment, this link downloads the signed installer. After installation, "
+             "open the app and paste the Studio address from your browser to get started.\n",
+        )
+    with ZipFile(downloads / f"neurwerk-parse-0.1.0-{platform}.zip", "w") as archive:
+        archive.writestr(
+            "meeting-notes.md",
+            "# Meeting notes\n\nExample output from the fictional neurwerk.parse app.\n\n"
+            "## Decisions\n\n- Publish the draft as Markdown.\n- Share a DOCX copy for review.\n",
+        )
