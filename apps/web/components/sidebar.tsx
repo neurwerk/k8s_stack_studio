@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
+  Download,
   FileSearch,
   KeyRound,
   LogOut,
@@ -112,6 +113,21 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
             }`}>
             <ShieldCheck className="h-5 w-5 shrink-0" />
             {!collapsed && <span className="hidden sm:inline">Forward-Proxy</span>}
+          </Link>
+        )}
+        {session.downloads_available && (
+          <Link
+            href="/downloads"
+            aria-label="Downloads"
+            aria-current={pathname === "/downloads" ? "page" : undefined}
+            className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
+              pathname === "/downloads"
+                ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+            }`}
+          >
+            <Download className="h-5 w-5 shrink-0" aria-hidden="true" />
+            {!collapsed && <span className="hidden sm:inline">Downloads</span>}
           </Link>
         )}
         <div role="separator" aria-label="Documentation" className="mx-3 my-3 flex items-center gap-2">
