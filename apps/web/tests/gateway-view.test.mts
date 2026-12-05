@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GatewayView, TrustCertificate } from "../lib/api/gateway";
-import { certificateValidity, observationsCurrent, observedHealth } from "../lib/gateway-view.ts";
+import type { GatewayDestination, GatewayEndpoint, GatewayView, TrustCertificate } from "../lib/api/gateway";
+import { certificateValidity, isAggregateChatOperation, observationsCurrent, observedHealth } from "../lib/gateway-view.ts";
 import { usageSummary } from "../lib/usage-dashboard.ts";
 import type { UserDailyUsage } from "../lib/api/usage";
 
@@ -16,6 +16,28 @@ function view(): GatewayView {
       endpoints: [{ id: "api", state: "available" }], profiles: [{ id: "profile", revision: "new", state: "available" }] },
   };
 }
+
+void test("the Developers reference documents projected chat only under the aggregate", () => {
+  const model: GatewayDestination = {
+    id: "self-hosted/example", kind: "model", display_name: "Example", provider_id: null, model: null,
+    endpoint_ids: ["api-local"], profile_ids: ["openai-chat-completions-v1"], required_permissions: [],
+    credential_modes: [{ source: "none", required_permissions: [] }],
+  };
+  const exact: GatewayEndpoint = {
+    id: "api-local", url: "https://gateway.example/self-hosted/api/v1/chat/completions",
+    entry_mode: "api", caller_auth_modes: ["neurwerk_bearer"], identity_header: "Authorization",
+    provider_credential_source: "none",
+  };
+  const aggregate: GatewayEndpoint = {
+    ...exact, id: "api-self-hosted", url: "https://gateway.example/self-hosted/api/v1/",
+    projection_destination_ids: [model.id],
+  };
+  assert.equal(isAggregateChatOperation(exact, aggregate, [model]), true);
+  assert.equal(isAggregateChatOperation(aggregate, aggregate, [model]), false);
+  assert.equal(isAggregateChatOperation(exact, undefined, [model]), false);
+  assert.equal(isAggregateChatOperation(exact, { ...aggregate, projection_destination_ids: [] }, [model]), false);
+  assert.equal(isAggregateChatOperation(exact, { ...aggregate, caller_auth_modes: ["oidc_bearer"] }, [model]), false);
+});
 
 void test("health expires in an open page and never follows desired configuration or a mismatched revision", () => {
   const data = view();

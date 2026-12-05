@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchGateway } from "@/lib/api/gateway";
 import type { GatewayDestination, GatewayProfile, GatewayView } from "@/lib/api/gateway";
 import { useVerifiedSession } from "@/lib/auth/session-context";
+import { isAggregateChatOperation } from "@/lib/gateway-view";
 
 const groups = [
   ["self-hosted-api-providers", "1. Self-hosted API providers"],
@@ -85,6 +86,9 @@ function endpointSpec(view: GatewayView) {
   const selfHostedModels = new Map(view.catalog["self-hosted-api-providers"].flatMap((entry) =>
     entry.destinations.filter((destination) => destination.kind === "model")
       .map((destination) => [destination.id, destination] as const)));
+  const selfHostedApi = view.catalog["self-hosted-api-providers"]
+    .find((entry) => entry.id === "self-hosted")?.routes
+    .find((route) => route.id === "api-self-hosted");
   const tags = groups.map(([, name]) => ({ name }));
   const securitySchemes: Record<string, object> = {
     NeurwerkKey: {
@@ -111,6 +115,7 @@ function endpointSpec(view: GatewayView) {
           : entry.destinations.filter((destination) => destination.endpoint_ids.includes(route.id) &&
             destination.credential_modes.some((mode) => mode.source === route.provider_credential_source));
         if (!destinations.length || (route.provider_credential_source === "global" && entry.global_credential_status !== "configured")) continue;
+        if (group === "self-hosted-api-providers" && isAggregateChatOperation(route, selfHostedApi, destinations)) continue;
         const identityScheme = route.identity_header === "Authorization-Neurwerk" ? "NeurwerkOverrideKey" : "NeurwerkKey";
         const profileIds = new Set(destinations.flatMap((destination) => destination.profile_ids));
         const proxyRoute = entry.routes.find((item) => item.entry_mode === "forward_proxy" &&
