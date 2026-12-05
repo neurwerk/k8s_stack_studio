@@ -1,10 +1,21 @@
-import type { CredentialSource, GatewayView, HealthState, TrustCertificate } from "@/lib/api/gateway";
+import type { CredentialSource, GatewayDestination, GatewayEndpoint, GatewayView, HealthState, TrustCertificate } from "@/lib/api/gateway";
 
 export const credentialLabels: Record<CredentialSource, string> = {
   global: "Global credential",
   override: "Override credential",
   none: "No provider credential",
 };
+
+/** An exact chat operation is already documented by the canonical aggregate API base. */
+export function isAggregateChatOperation(
+  route: GatewayEndpoint, aggregate: GatewayEndpoint | undefined, destinations: GatewayDestination[],
+): boolean {
+  const projection = aggregate?.projection_destination_ids;
+  return aggregate !== undefined && projection !== undefined &&
+    aggregate.caller_auth_modes.includes("neurwerk_bearer") &&
+    route.url === `${aggregate.url.replace(/\/$/, "")}/chat/completions` &&
+    destinations.length > 0 && destinations.every((destination) => projection.includes(destination.id));
+}
 
 /** A previously fetched observation cannot remain healthy after its validity window. */
 export function observationsCurrent(view: GatewayView, now: number): boolean {
