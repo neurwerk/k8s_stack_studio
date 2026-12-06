@@ -61,7 +61,7 @@ export function EntityRow({ entry, onChange, onRemove, fixedName = false, defaul
       </div>
       {invalidName && <p className="text-[10px] text-error">Use a unique MCP_TOOL_ name with uppercase letters, digits or underscores (maximum 64 characters).</p>}
       {entry.action === "reroute" && (
-        <><ParamInput label="routeClass" value={entry.routeClass || ""} onChange={(v) => { onChange({ ...entry, routeClass: v }); }} />{source && <p className="text-[10px] text-muted-foreground">Use an exact existing approved local destination ID. Empty uses the configured default target: {defaultTarget}.</p>}</>
+        <><ParamInput label="routeClass" value={entry.routeClass || ""} onChange={(v) => { onChange({ ...entry, routeClass: v }); }} />{source && <p className="text-[10px] text-muted-foreground">Use an exact existing approved self-hosted destination ID. Empty uses the configured default target: {defaultTarget}.</p>}</>
       )}
       {!source && <OperatorParams entry={entry} onChange={onChange} />}
       {!source && <button

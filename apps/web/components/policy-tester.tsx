@@ -348,7 +348,7 @@ function AnalysisSummary({ result }: { result: ValidEvaluateResponse }) {
         <div>Occurrences: <b>{Object.values(result.entity_counts).reduce((sum, count) => sum + count, 0)}</b></div>
         <div>Text leaves: <b>{result.analysis.text_leaf_count}</b></div>
         <div>Overlaps: <b>{result.analysis.overlap_count}</b></div>
-        <div>Route: <b>{result.route_class ?? "default"}</b></div>
+        <div>Route: <b>{result.route_class === "local" ? "Self-hosted (route class: local)" : result.route_class ?? "default"}</b></div>
         <div>Remote: <b>{result.remote_allowed ? "allowed" : "denied"}</b></div>
         <div>Actions: <b>{result.applied_actions.length ? result.applied_actions.join(", ") : "none"}</b></div>
         <div>Source: <b>{sourceLabel}</b></div>

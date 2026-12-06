@@ -193,7 +193,7 @@ export function createDefaultState(): ConfigState {
       session: { enabled: true, ttlHours: 24 },
       notice: {
         rerouted:
-          "Note: This conversation is handled by a local model because it contains sensitive data.",
+          "Note: This conversation is handled by a self-hosted model because it contains sensitive data.",
         masked: "Note: Sensitive data in this conversation was anonymized.",
         showWhenNoPiiDetected: true,
       },

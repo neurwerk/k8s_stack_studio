@@ -151,8 +151,8 @@ export const FALLBACK_ACTIONS: ActionDef[] = [
     strictness: 8,
     params: [],
     exampleInput: "My name is John Doe.",
-    exampleOutput: "My name is ********.  (request routed to the local model)",
+    exampleOutput: "My name is ********.  (request routed to the self-hosted model)",
     validation: [],
-    notes: "Route the request to a trusted local target.",
+    notes: "Route the request to a trusted self-hosted target.",
   },
 ];
