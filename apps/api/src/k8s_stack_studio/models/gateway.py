@@ -2,16 +2,39 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 Identifier = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")]
 Description = Annotated[str, Field(max_length=2000)]
 Permissions = Annotated[list[Identifier], Field(max_length=128)]
 ObservedState = Literal["available", "unavailable", "unknown"]
 CredentialSource = Literal["global", "override", "none"]
+COPILOT_PROXY_ID = "copilot-forward-proxy"
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def is_copilot_proxy_hostname(hostname: str) -> bool:
+    """Require a DNS name, excluding localhost labels and browser numeric-IP syntax."""
+    labels = hostname.split(".")
+    return (
+        len(hostname) <= 253
+        and len(labels) >= 2
+        and labels[-1][:1].isalpha()
+        and "localhost" not in labels
+        and all(_DNS_LABEL.fullmatch(label) for label in labels)
+    )
 
 
 class GatewayDocumentError(ValueError):
@@ -75,6 +98,10 @@ class GatewayEndpoint(GatewayModel):
             self.entry_mode == "forward_proxy" and self.provider_credential_source != "override"
         ):
             raise GatewayDocumentError
+        if self.id == COPILOT_PROXY_ID and (
+            self.entry_mode != "forward_proxy" or self.caller_auth_modes != ["proxy_basic"]
+        ):
+            raise GatewayDocumentError
         projection = self.projection_destination_ids
         if projection is not None and (
             self.entry_mode != "api"
@@ -94,8 +121,17 @@ class GatewayEndpoint(GatewayModel):
 
     @field_validator("url")
     @classmethod
-    def validate_url(cls, value: str) -> str:
-        """Allow credential-free HTTPS URLs and explicit local HTTP examples only."""
+    def validate_url(cls, value: str, info: ValidationInfo) -> str:
+        """Only local examples and the declared Copilot proxy may use plain HTTP."""
+        if info.data.get("id") == COPILOT_PROXY_ID:
+            hostname = (info.context or {}).get("copilot_proxy_hostname")
+            if not isinstance(hostname, str) or not is_copilot_proxy_hostname(hostname):
+                raise GatewayDocumentError
+            origin = f"http://{hostname}:3128"
+            if value not in (origin, origin + "/"):
+                raise GatewayDocumentError
+            return value
+
         parsed = urlsplit(value)
         _ = parsed.port
         local = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
@@ -275,6 +311,7 @@ class GatewayCatalog(GatewayModel):
         if len(providers) > 256 or len({entry.id for entry in entries}) != len(entries):
             raise GatewayDocumentError
         self_hosted_entries = {entry.id for entry in self.self_hosted_api_providers}
+        subscription_entries = {entry.id for entry in self.external_subscription_providers}
         self_hosted_models = {
             item.id
             for entry in self.self_hosted_api_providers
@@ -286,6 +323,8 @@ class GatewayCatalog(GatewayModel):
             if len({route.id for route in entry.routes}) != len(entry.routes):
                 raise GatewayDocumentError
             for route in entry.routes:
+                if route.id == COPILOT_PROXY_ID and entry.id not in subscription_entries:
+                    raise GatewayDocumentError
                 previous = routes.get(route.id)
                 if previous is not None and (
                     route.entry_mode != "forward_proxy" or previous != route

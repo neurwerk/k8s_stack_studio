@@ -98,6 +98,7 @@ function endpointReference(view: GatewayView) {
     for (const entry of view.catalog[group]) {
       for (const route of entry.routes.filter((item) => item.entry_mode === "api" && item.caller_auth_modes.includes("neurwerk_bearer"))) {
         const tag = title;
+        if (!URL.canParse(route.url)) continue;
         const url = new URL(route.url);
         const basePath = url.pathname.replace(/\/$/, "");
         const projection = route.projection_destination_ids;
@@ -110,6 +111,7 @@ function endpointReference(view: GatewayView) {
         const identityScheme = route.identity_header === "Authorization-Neurwerk" ? "NeurwerkOverrideKey" : "NeurwerkKey";
         const profileIds = new Set(destinations.flatMap((destination) => destination.profile_ids));
         const proxyRoute = entry.routes.find((item) => item.entry_mode === "forward_proxy" &&
+          URL.canParse(item.url) && new URL(item.url).protocol === "https:" &&
           item.caller_auth_modes.includes("proxy_basic") && destinations.some((destination) => destination.endpoint_ids.includes(item.id)));
         const limitations = view.catalog.profiles.filter((profile) => profileIds.has(profile.id)).flatMap((profile) => profile.limitations);
         const native = group === "self-hosted-api-providers" && projection === undefined
@@ -274,7 +276,7 @@ function GatewayContent({ subject }: { subject: string }) {
 
   const reference = useMemo(() => view && endpointReference(view), [view]);
   const localPreview = view && groups.some(([group]) => view.catalog[group].some((entry) =>
-    entry.routes.some((route) => new URL(route.url).hostname === "localhost")));
+    entry.routes.some((route) => URL.canParse(route.url) && new URL(route.url).hostname === "localhost")));
 
   if (!reference) return <main className="p-6 text-sm text-muted-foreground" role="status">{loading ? "Loading endpoints…" : "Gateway information unavailable."}</main>;
   const { spec, sockets } = reference;
