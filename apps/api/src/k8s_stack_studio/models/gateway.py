@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
@@ -12,6 +13,8 @@ Description = Annotated[str, Field(max_length=2000)]
 Permissions = Annotated[list[Identifier], Field(max_length=128)]
 ObservedState = Literal["available", "unavailable", "unknown"]
 CredentialSource = Literal["global", "override", "none"]
+COPILOT_PROXY_ID = "copilot-forward-proxy"
+COPILOT_PROXY_ORIGIN = re.compile(r"http://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\]):3128/?")
 
 
 class GatewayDocumentError(ValueError):
@@ -92,24 +95,33 @@ class GatewayEndpoint(GatewayModel):
             raise GatewayDocumentError
         return value
 
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, value: str) -> str:
-        """Allow credential-free HTTPS URLs and explicit local HTTP examples only."""
-        parsed = urlsplit(value)
+    @model_validator(mode="after")
+    def validate_url(self) -> Self:
+        """Only local examples and the declared Copilot proxy may use plain HTTP."""
+        parsed = urlsplit(self.url)
         _ = parsed.port
-        local = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         if (
-            (parsed.scheme != "https" and not local)
-            or not parsed.hostname
+            not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
-            or parsed.query
-            or parsed.fragment
-            or any(c.isspace() or c == "\\" or ord(c) < 32 for c in value)
+            or "?" in self.url
+            or "#" in self.url
+            or any(c.isspace() or c == "\\" or ord(c) < 32 or ord(c) == 127 for c in self.url)
         ):
             raise GatewayDocumentError
-        return value
+        if self.id == COPILOT_PROXY_ID:
+            # Base declares this private listener; never derive it from an HTTPS route.
+            if (
+                self.entry_mode != "forward_proxy"
+                or self.caller_auth_modes != ["proxy_basic"]
+                or not COPILOT_PROXY_ORIGIN.fullmatch(self.url)
+            ):
+                raise GatewayDocumentError
+        elif parsed.scheme != "https" and not (
+            parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        ):
+            raise GatewayDocumentError
+        return self
 
 
 class GatewayCredentialMode(GatewayModel):
@@ -275,6 +287,7 @@ class GatewayCatalog(GatewayModel):
         if len(providers) > 256 or len({entry.id for entry in entries}) != len(entries):
             raise GatewayDocumentError
         self_hosted_entries = {entry.id for entry in self.self_hosted_api_providers}
+        subscription_entries = {entry.id for entry in self.external_subscription_providers}
         self_hosted_models = {
             item.id
             for entry in self.self_hosted_api_providers
@@ -286,6 +299,8 @@ class GatewayCatalog(GatewayModel):
             if len({route.id for route in entry.routes}) != len(entry.routes):
                 raise GatewayDocumentError
             for route in entry.routes:
+                if route.id == COPILOT_PROXY_ID and entry.id not in subscription_entries:
+                    raise GatewayDocumentError
                 previous = routes.get(route.id)
                 if previous is not None and (
                     route.entry_mode != "forward_proxy" or previous != route

@@ -17,25 +17,26 @@ const platforms: { id: Platform; label: string }[] = [
   { id: "linux", label: "Linux" },
 ];
 
-function forwardProxyOrigins(view: GatewayView): string[] {
+function forwardProxyOrigins(view: GatewayView | null) {
+  const https = new Set<string>();
+  let copilot: string | null = null;
+  if (!view) return { https: [], copilot };
   const groups = [
-    view.catalog["self-hosted-api-providers"],
-    view.catalog["external-api-providers"],
-    view.catalog["external-subscription-providers"],
-    view.catalog["mcp-servers"],
-  ];
-  const origins = groups.flatMap((entries) => entries.flatMap((entry) => entry.routes))
-    .filter((route) => route.entry_mode === "forward_proxy")
-    .map((route) => {
-      try {
-        const url = new URL(route.url);
-        return url.protocol === "https:" && !url.username && !url.password ? url.origin : null;
-      } catch {
-        return null;
+    "self-hosted-api-providers", "external-api-providers", "external-subscription-providers", "mcp-servers",
+  ] as const;
+  for (const group of groups) {
+    for (const route of view.catalog[group].flatMap((entry) => entry.routes)) {
+      if (route.entry_mode !== "forward_proxy" || !URL.canParse(route.url)) continue;
+      const url = new URL(route.url);
+      if (url.username || url.password) continue;
+      if (route.id === "copilot-forward-proxy") {
+        if (group === "external-subscription-providers" && url.protocol === "http:" && url.port === "3128") copilot = url.origin;
+      } else if (url.protocol === "https:") {
+        https.add(url.origin);
       }
-    })
-    .filter((origin): origin is string => origin !== null);
-  return [...new Set(origins)];
+    }
+  }
+  return { https: [...https], copilot };
 }
 
 function Command({ command }: { command: string }) {
@@ -109,7 +110,7 @@ export default function ForwardProxyPage() {
   const linuxInstall = `openssl x509 -inform DER -in ${unixPath} -out "$HOME/Downloads/${linuxFile}"\n${linuxDistribution === "debian"
     ? `sudo install -m 0644 "$HOME/Downloads/${linuxFile}" /usr/local/share/ca-certificates/${linuxFile}\nsudo update-ca-certificates`
     : `sudo install -m 0644 "$HOME/Downloads/${linuxFile}" /etc/pki/ca-trust/source/anchors/${linuxFile}\nsudo update-ca-trust extract`}`;
-  const proxyOrigins = gateway ? forwardProxyOrigins(gateway) : [];
+  const { https: proxyOrigins, copilot: copilotOrigin } = forwardProxyOrigins(gateway);
   const proxyOrigin = selectedProxy && proxyOrigins.includes(selectedProxy) ? selectedProxy : proxyOrigins[0];
 
   return <main className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
@@ -194,6 +195,11 @@ export default function ForwardProxyPage() {
       </section>
       <section className="card space-y-4 border border-border bg-card p-4 sm:p-6" aria-labelledby="applications-heading">
         <h2 id="applications-heading" className="text-lg font-semibold">2. Configure your applications</h2>
+        {copilotOrigin && <section className="space-y-2 rounded-lg border border-border p-4" aria-labelledby="copilot-heading">
+          <h3 id="copilot-heading" className="font-semibold">GitHub Copilot</h3>
+          <p className="break-all text-sm">Private HTTP proxy: <code>{copilotOrigin}</code></p>
+          <p className="text-sm leading-relaxed">On the approved private network, use this address in your Copilot client’s proxy settings. Enter a nonempty proxy username (for example, <code>user</code>) and use your <a className="link link-primary" href="/api-keys">Neurwerk access key</a> as the proxy password. Keep certificate verification enabled and sign in to GitHub with your Copilot account.</p>
+        </section>}
         <div className="space-y-3">
           {([
             ["opencode", "OpenCode", Code2],
@@ -230,7 +236,7 @@ export default function ForwardProxyPage() {
                     <p className="text-sm leading-relaxed">Replace <code className="font-mono">{"<URL-encoded-key>"}</code> with your URL-encoded Neurwerk access key, then configure OpenCode V2’s background service:</p>
                     <Command key={proxyOrigin} command={`opencode service set env HTTPS_PROXY 'https://user:<URL-encoded-key>@${new URL(proxyOrigin).host}'\nopencode service set env NO_PROXY localhost,127.0.0.1,::1`} />
                   </> : <p role="status" className="text-sm">{gatewayLoaded
-                    ? <>No forward-proxy address is available for your account. Check <a className="link link-primary" href="/documentation/developers/endpoints">Endpoints</a> or ask your administrator.</>
+                    ? <>No HTTPS forward-proxy address is available for your account. Check <a className="link link-primary" href="/documentation/developers/endpoints">Endpoints</a> or ask your administrator.</>
                     : "Loading proxy address…"}</p>}
                 </section>
                 {proxyOrigin && <section className="space-y-3 rounded-lg border border-border p-4">

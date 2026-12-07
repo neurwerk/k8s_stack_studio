@@ -109,7 +109,7 @@ function endpointReference(view: GatewayView) {
         if (group === "self-hosted-api-providers" && isAggregateChatOperation(route, selfHostedApi, destinations)) continue;
         const identityScheme = route.identity_header === "Authorization-Neurwerk" ? "NeurwerkOverrideKey" : "NeurwerkKey";
         const profileIds = new Set(destinations.flatMap((destination) => destination.profile_ids));
-        const proxyRoute = entry.routes.find((item) => item.entry_mode === "forward_proxy" &&
+        const proxyRoute = entry.routes.find((item) => item.entry_mode === "forward_proxy" && new URL(item.url).protocol === "https:" &&
           item.caller_auth_modes.includes("proxy_basic") && destinations.some((destination) => destination.endpoint_ids.includes(item.id)));
         const limitations = view.catalog.profiles.filter((profile) => profileIds.has(profile.id)).flatMap((profile) => profile.limitations);
         const native = group === "self-hosted-api-providers" && projection === undefined

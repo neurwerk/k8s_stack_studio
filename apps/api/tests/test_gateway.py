@@ -174,6 +174,41 @@ def test_route_identity_header_rejects_malformed_or_incompatible(header, entry_m
         GatewayCatalog.model_validate(data)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {},
+        {"id": "general-forward-proxy"},
+        {"entry_mode": "api", "identity_header": "Authorization-Neurwerk"},
+        {"caller_auth_modes": ["proxy_basic", "neurwerk_bearer"]},
+        {"provider_credential_source": "global"},
+        {"url": "http://proxy.example.test:8080"},
+        {"url": "https://proxy.example.test:3128"},
+        {"url": "http://user:password@proxy.example.test:3128"},
+        {"url": "http://@proxy.example.test:3128"},
+        {"url": "http://proxy.example.test:3128/path"},
+        {"url": "http://proxy.example.test:3128?"},
+        {"url": "http://proxy.example.test:3128#fragment"},
+    ],
+)
+def test_http_proxy_requires_explicit_copilot_listener(change):
+    data = catalog()
+    entry = data["external-subscription-providers"][0]
+    route = entry["routes"][0]
+    route.update(id="copilot-forward-proxy", url="http://proxy.example.test:3128")
+    route.update(change)
+    entry["destinations"][0]["endpoint_ids"] = [route["id"]]
+    if change:
+        with pytest.raises(ValueError):
+            GatewayCatalog.model_validate(data)
+    else:
+        assert GatewayCatalog.model_validate(data).endpoints[0].url == route["url"]
+        for group in ("self-hosted-api-providers", "external-api-providers", "mcp-servers"):
+            misplaced = {**data, "external-subscription-providers": [], group: [entry]}
+            with pytest.raises(ValueError):
+                GatewayCatalog.model_validate(misplaced)
+
+
 def test_environment_path_contract(monkeypatch):
     monkeypatch.setenv("STUDIO_GATEWAY_CATALOG_FILE", "/public/catalog.json")
     monkeypatch.setenv("STUDIO_GATEWAY_STATUS_FILE", "/public/status.json")
