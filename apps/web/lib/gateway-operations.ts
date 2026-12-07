@@ -36,12 +36,14 @@ const documentSources = jsonBody({
       type: "object",
       properties: {
         kind: { type: "string", enum: ["file"] },
+        filename: { type: "string", description: "Original filename, including its extension.", example: "document.pdf" },
         base64_string: { type: "string", format: "byte" },
       },
-      required: ["kind", "base64_string"],
+      required: ["kind", "filename", "base64_string"],
     },
   },
 }, ["sources"]);
+const documentSourceLimits = "The gateway accepts inline base64 files only; URLs and remote-storage sources are not accepted. Decoded files are limited to at most 20 MiB per file and 40 MiB total; deployment limits may be lower. The built-in Docling deployment accepts one document per request.";
 const taskId = {
   name: "task_id", in: "path", required: true,
   description: "Use the task ID returned by an asynchronous conversion request.",
@@ -50,10 +52,12 @@ const taskId = {
 
 const doclingOperations: (ApiOperation & { id: string })[] = [
   { id: "document-file", method: "post", path: "/file", summary: "Convert uploaded files", body: documentFiles },
-  { id: "document-source", method: "post", path: "/source", summary: "Convert base64-encoded files", body: documentSources },
+  { id: "document-source", method: "post", path: "/source", summary: "Convert base64-encoded files",
+    body: documentSources, description: documentSourceLimits },
   { id: "document-file-async", method: "post", path: "/file/async", summary: "Queue conversion of uploaded files", body: documentFiles,
     successDescription: "Conversion task with a task ID for polling and retrieving the result." },
-  { id: "document-source-async", method: "post", path: "/source/async", summary: "Queue conversion of base64-encoded files", body: documentSources,
+  { id: "document-source-async", method: "post", path: "/source/async", summary: "Queue conversion of base64-encoded files",
+    body: documentSources, description: documentSourceLimits,
     successDescription: "Conversion task with a task ID for polling and retrieving the result." },
   { id: "document-status", method: "get", path: "/status/{task_id}", summary: "Poll conversion status", parameters: [taskId] },
   { id: "document-result", method: "get", path: "/result/{task_id}", summary: "Retrieve a conversion result", parameters: [taskId] },
@@ -100,10 +104,23 @@ export function nativeOperations(
     add("kokoro-audio-voices-v1", "audio-voices", {
       method: "get", path: "", summary: "List Kokoro voices",
     });
+  } else if (path.endsWith("/audio/speech/timestamps")) {
+    add("silero-audio-timestamps-v1", "audio-speech-timestamps", {
+      method: "post", path: "", summary: "Detect speech boundaries with Silero",
+      body: multipart({ file: { ...file, description: "Upload one WAV file." } }, ["file"]),
+    });
   } else if (/\/models\/[^/]+:extract$/.test(path)) {
     add("gliner-ner-v1", "ner-extract", {
       method: "post", path: "", summary: "Extract named entities with GLiNER",
       body: jsonBody({ text: { type: "string" } }, ["text"], { text: "Ada visited Berlin." }),
+    });
+  } else if (/\/models\/[^/]+:predict$/.test(path)) {
+    add("kserve-ner-v1", "ner-predict", {
+      method: "post", path: "", summary: "Predict named entities with KServe",
+      description: "Send only the instances field.",
+      body: jsonBody({
+        instances: { type: "array", items: { type: "string" }, minItems: 1 },
+      }, ["instances"], { instances: ["Ada visited Berlin."] }),
     });
   } else if (path.endsWith("/document")) {
     for (const spec of doclingOperations) add("docling-serve-v1", spec.id, spec);
