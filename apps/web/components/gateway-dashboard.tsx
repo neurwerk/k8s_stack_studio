@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchGateway } from "@/lib/api/gateway";
 import type { GatewayDestination, GatewayProfile, GatewayView } from "@/lib/api/gateway";
 import { useVerifiedSession } from "@/lib/auth/session-context";
+import { diarizationProfile, jsonBody, nativeOperations } from "@/lib/gateway-operations";
+import type { ApiOperation } from "@/lib/gateway-operations";
 import { isAggregateChatOperation } from "@/lib/gateway-view";
 
 const groups = [
@@ -20,21 +22,9 @@ const providerKeyPages: Record<string, string> = {
   anthropic: "https://platform.claude.com/docs/en/get-api-key",
 };
 
-interface ApiOperation {
-  method: "get" | "post" | "delete";
-  path: string;
-  summary: string;
-  description?: string;
-  body?: Record<string, unknown>;
-  parameters?: object[];
-}
-
-const jsonBody = (properties: Record<string, unknown>, required: string[] = [], example?: object) => ({
-  required: true,
-  content: { "application/json": { schema: { type: "object", properties, required }, ...(example ? { example } : {}) } },
-});
-
-function operations(destinations: GatewayDestination[], catalogProfiles: GatewayProfile[], projected: boolean): ApiOperation[] {
+function operations(
+  destinations: GatewayDestination[], catalogProfiles: GatewayProfile[], projected: boolean, exactChat: boolean,
+): ApiOperation[] {
   const profiles = new Set(destinations.flatMap((destination) => destination.profile_ids));
   const supports = (profileId: string, operationId: string) => catalogProfiles.some((profile) => profile.id === profileId &&
     profile.operations.some((operation) => operation.id === operationId && operation.support !== "unsupported"));
@@ -46,10 +36,10 @@ function operations(destinations: GatewayDestination[], catalogProfiles: Gateway
     ];
   }
   const result: ApiOperation[] = [];
-  if (projected || (profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "list"))) {
+  if (projected || (!exactChat && profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "list"))) {
     result.push({ method: "get", path: "/models", summary: "List permitted models" });
   }
-  if (projected || (profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "retrieve"))) {
+  if (projected || (!exactChat && profiles.has("openai-model-discovery-v1") && supports("openai-model-discovery-v1", "retrieve"))) {
     result.push({ method: "get", path: "/models/{model}", summary: "Retrieve a permitted model" });
   }
   const models = destinations.filter((destination) => destination.kind === "model").map((destination) => destination.model ?? destination.id);
@@ -63,8 +53,8 @@ function operations(destinations: GatewayDestination[], catalogProfiles: Gateway
        body: jsonBody({ model: { ...model, enum: chatModels }, messages: { type: "array", minItems: 1, description: "Conversation in order, including the user's prompt and any prior turns.", items: { type: "object", properties: { role: { type: "string", enum: ["system", "developer", "user", "assistant", "tool"], description: "Who sent this message; use user for a new prompt." }, content: { type: "string", minLength: 1, description: "Text of this message." } }, required: ["role", "content"] } }, stream: { type: "boolean", default: false, description: "Return incremental events instead of one complete response when supported." }, temperature: { type: "number", minimum: 0, maximum: 2, description: "Sampling randomness; lower values usually give more consistent output. Provider support varies." }, top_p: { type: "number", minimum: 0, maximum: 1, description: "Nucleus-sampling cutoff; provider support varies. Usually tune this or temperature, not both." }, max_completion_tokens: { type: "integer", minimum: 1, description: "Upper limit on tokens generated in the completion, subject to model and provider limits." } }, ["model", "messages"],
          { model: chatModels[0] ?? "select-a-model", messages: [{ role: "user", content: "Say hello briefly." }], stream: false }) });
   }
-  if ((profiles.has("openai-responses-v1") && supports("openai-responses-v1", "create")) ||
-    (profiles.has("openai-codex-responses-v1") && supports("openai-codex-responses-v1", "create"))) {
+   if (!projected && !exactChat && ((profiles.has("openai-responses-v1") && supports("openai-responses-v1", "create")) ||
+     (profiles.has("openai-codex-responses-v1") && supports("openai-codex-responses-v1", "create")))) {
     const codex = profiles.has("openai-codex-responses-v1");
     result.push({ method: "post", path: "/responses", summary: codex ? "Create a Codex response (two headers required)" : "Create a response",
        description: codex ? "Set both credentials in Authentication above the operations:\n\n| Header | Value |\n| --- | --- |\n| `Authorization-Neurwerk` | `Bearer <Neurwerk API key or eligible Keycloak access token>` |\n| `Authorization` | `Bearer <Codex access token>` — not an OpenAI API key |" : undefined,
@@ -72,7 +62,7 @@ function operations(destinations: GatewayDestination[], catalogProfiles: Gateway
        body: jsonBody({ model, input: { description: "Prompt text, or an array of structured input items for supported models.", oneOf: [{ type: "string", minLength: 1 }, { type: "array", minItems: 1, items: { type: "object" } }] }, instructions: { type: "string", description: "Optional instructions guiding the response." }, stream: { type: "boolean", default: codex, description: "Return incremental events instead of one complete response when supported." }, store: { type: "boolean", description: "Whether the provider may store this response when supported; use false to request no storage." }, max_output_tokens: { type: "integer", minimum: 1, description: "Upper limit on tokens generated in the response, subject to model and provider limits." } }, ["model", "input"],
         { model: sampleModel, input: "Say hello briefly.", stream: codex, ...(codex ? { store: false } : {}) }) });
   }
-  if (profiles.has("anthropic-messages-v1") && supports("anthropic-messages-v1", "create")) {
+   if (!projected && !exactChat && profiles.has("anthropic-messages-v1") && supports("anthropic-messages-v1", "create")) {
     result.push({ method: "post", path: "/messages", summary: "Create a message",
        parameters: [{ name: "anthropic-version", in: "header", required: true, schema: { type: "string", default: "2023-06-01" }, description: "Anthropic API version for this request." }],
        body: jsonBody({ model, max_tokens: { type: "integer", minimum: 1, description: "Maximum tokens to generate; the response can stop earlier." }, messages: { type: "array", minItems: 1, description: "Conversation turns in order; include at least one user message.", items: { type: "object", properties: { role: { type: "string", enum: ["user", "assistant"], description: "Who sent this message; use user for a new prompt." }, content: { type: "string", description: "Text of this message." } }, required: ["role", "content"] } } }, ["model", "max_tokens", "messages"],
@@ -81,8 +71,9 @@ function operations(destinations: GatewayDestination[], catalogProfiles: Gateway
   return result;
 }
 
-function endpointSpec(view: GatewayView) {
+function endpointReference(view: GatewayView) {
   const paths: Record<string, Record<string, unknown>> = {};
+  const sockets = new Map<string, { url: string; authentication: string; limitations: string[] }>();
   const selfHostedModels = new Map(view.catalog["self-hosted-api-providers"].flatMap((entry) =>
     entry.destinations.filter((destination) => destination.kind === "model")
       .map((destination) => [destination.id, destination] as const)));
@@ -121,6 +112,21 @@ function endpointSpec(view: GatewayView) {
         const proxyRoute = entry.routes.find((item) => item.entry_mode === "forward_proxy" &&
           item.caller_auth_modes.includes("proxy_basic") && destinations.some((destination) => destination.endpoint_ids.includes(item.id)));
         const limitations = view.catalog.profiles.filter((profile) => profileIds.has(profile.id)).flatMap((profile) => profile.limitations);
+        const native = group === "self-hosted-api-providers" && projection === undefined
+          ? destinations.map((destination) => nativeOperations(basePath, destination, view.catalog.profiles))
+            .filter((item) => item !== null)
+          : [];
+        if (native.some((item) => item.websocket)) {
+          // WebSocket upgrades use a client-supplied bearer header and cannot be sent by the HTTP console.
+          const socketUrl = new URL(url);
+          socketUrl.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+          sockets.set(socketUrl.href, {
+            url: socketUrl.href,
+            authentication: `${route.identity_header}: Bearer <${route.caller_auth_modes.includes("oidc_bearer")
+              ? "eligible Neurwerk API key or Keycloak access token" : "designated managed Neurwerk API key"}>`,
+            limitations: view.catalog.profiles.find((profile) => profile.id === diarizationProfile)?.limitations ?? [],
+          });
+        }
         const hasOverride = route.provider_credential_source === "override";
         const providerHeader = profileIds.has("anthropic-messages-v1") ? "x-api-key" :
           ["openai-chat-completions-v1", "openai-responses-v1", "openai-codex-responses-v1"].some((profile) => profileIds.has(profile)) ? "Authorization" : null;
@@ -141,8 +147,12 @@ function endpointSpec(view: GatewayView) {
               : `Required for invocation on this override endpoint, not model discovery.${keyPage ? ` [Create an API key](${keyPage}).` : ""} An invalid key does not fall back to the global credential.`,
           };
         }
-        for (const operation of operations(destinations, view.catalog.profiles, projection !== undefined)) {
-          const path = operation.path === "/responses" && basePath.endsWith("/responses") ? basePath : `${basePath}${operation.path}`;
+        const exactChat = basePath.endsWith("/chat/completions");
+        const routeOperations = native.length ? native.flatMap((item) => item.http)
+          : operations(destinations, view.catalog.profiles, projection !== undefined, exactChat);
+        for (const operation of routeOperations) {
+          const path = (operation.path === "/responses" && basePath.endsWith("/responses")) ||
+            (operation.path === "/chat/completions" && exactChat) ? basePath : `${basePath}${operation.path}`;
           const parameters = [...(operation.parameters ?? []), ...(operation.path === "/models/{model}" ? [{ name: "model", in: "path", required: true, schema: { type: "string", enum: projection ?? destinations.filter((destination) => destination.kind === "model").map((destination) => destination.model ?? destination.id) } }] : [])];
           paths[path] ??= {};
           paths[path][operation.method] = {
@@ -157,19 +167,24 @@ function endpointSpec(view: GatewayView) {
             servers: [{ url: url.origin }], parameters,
             security: [{ [identityScheme]: [], ...(providerScheme && operation.method === "post" ? { [providerScheme]: [] } : {}) }],
             ...(operation.body ? { requestBody: operation.body } : {}),
-            responses: { "200": { description: "Successful response (JSON or, where supported, SSE)" }, "401": { description: "Authentication rejected" }, "403": { description: "Permission denied" } },
+            responses: {
+              "200": { description: operation.successDescription ?? "Successful response (JSON or, where supported, SSE)" },
+              "401": { description: "Authentication rejected" },
+              "403": { description: "Permission denied" },
+            },
           };
         }
       }
     }
   }
-  return {
+  const spec = {
     openapi: "3.0.3",
     info: { title: "Endpoints", version: "1" },
     tags, paths,
     components: { securitySchemes },
     security: [{ NeurwerkKey: [] }],
   };
+  return { spec, sockets: [...sockets.values()] };
 }
 
 export function GatewayDashboard() {
@@ -177,7 +192,7 @@ export function GatewayDashboard() {
   return <GatewayContent key={`${session.subject}:${session.agentgateway_roles.join(",")}`} subject={session.subject} />;
 }
 
-function GatewayReference({ spec }: { spec: ReturnType<typeof endpointSpec> }) {
+function GatewayReference({ spec }: { spec: ReturnType<typeof endpointReference>["spec"] }) {
   const container = useRef<HTMLDivElement>(null);
   const [unavailable, setUnavailable] = useState(false);
 
@@ -257,14 +272,27 @@ function GatewayContent({ subject }: { subject: string }) {
     return () => { controller.abort(); };
   }, [subject]);
 
-  const spec = useMemo(() => view && endpointSpec(view), [view]);
+  const reference = useMemo(() => view && endpointReference(view), [view]);
   const localPreview = view && groups.some(([group]) => view.catalog[group].some((entry) =>
     entry.routes.some((route) => new URL(route.url).hostname === "localhost")));
 
-  if (!spec) return <main className="p-6 text-sm text-muted-foreground" role="status">{loading ? "Loading endpoints…" : "Gateway information unavailable."}</main>;
+  if (!reference) return <main className="p-6 text-sm text-muted-foreground" role="status">{loading ? "Loading endpoints…" : "Gateway information unavailable."}</main>;
+  const { spec, sockets } = reference;
+  const hasHttp = Object.keys(spec.paths).length > 0;
   return <main className="mx-auto max-w-7xl p-4 sm:p-6">
     <h1 className="mb-6 text-2xl font-semibold tracking-tight">Endpoints</h1>
-    <GatewayReference spec={spec} />
+    {hasHttp && <GatewayReference spec={spec} />}
+    {sockets.map((socket) => <section key={socket.url} className="mt-6 space-y-3 rounded-xl border border-border bg-card p-4 text-sm">
+      <h2 className="text-lg font-semibold">Nemotron 3 speaker diarization</h2>
+      <p className="break-all"><code>{socket.url}</code></p>
+      <p>Use a WebSocket client that can set this header during the upgrade:</p>
+      <p className="break-all"><code>{socket.authentication}</code></p>
+      <p>Connect without query parameters or a WebSocket subprotocol.</p>
+      <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+        {socket.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+      </ul>
+    </section>)}
+    {!hasHttp && !sockets.length && <p className="text-sm text-muted-foreground">No endpoints are available for your permissions.</p>}
     {localPreview && <section className="mt-6 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground" aria-label="Local preview credentials">
       <h2 className="mb-2 font-semibold text-foreground">Local preview credentials</h2>
       <p>No upstream provider calls. Use these credentials for local requests:</p>
