@@ -203,7 +203,8 @@ def gateway_catalog(
                 projected_path(
                     settings.gateway_catalog_file, {} if generations is None else generations
                 )
-            )
+            ),
+            context={"copilot_proxy_hostname": settings.copilot_proxy_hostname},
         )
     except (OSError, ValueError, GatewayUnavailableError):
         raise GatewayUnavailableError from None

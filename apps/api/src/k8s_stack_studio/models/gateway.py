@@ -6,7 +6,15 @@ import re
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 Identifier = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")]
 Description = Annotated[str, Field(max_length=2000)]
@@ -14,7 +22,19 @@ Permissions = Annotated[list[Identifier], Field(max_length=128)]
 ObservedState = Literal["available", "unavailable", "unknown"]
 CredentialSource = Literal["global", "override", "none"]
 COPILOT_PROXY_ID = "copilot-forward-proxy"
-COPILOT_PROXY_ORIGIN = re.compile(r"http://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\]):3128/?")
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def is_copilot_proxy_hostname(hostname: str) -> bool:
+    """Require a DNS name, excluding localhost labels and browser numeric-IP syntax."""
+    labels = hostname.split(".")
+    return (
+        len(hostname) <= 253
+        and len(labels) >= 2
+        and labels[-1][:1].isalpha()
+        and "localhost" not in labels
+        and all(_DNS_LABEL.fullmatch(label) for label in labels)
+    )
 
 
 class GatewayDocumentError(ValueError):
@@ -78,6 +98,10 @@ class GatewayEndpoint(GatewayModel):
             self.entry_mode == "forward_proxy" and self.provider_credential_source != "override"
         ):
             raise GatewayDocumentError
+        if self.id == COPILOT_PROXY_ID and (
+            self.entry_mode != "forward_proxy" or self.caller_auth_modes != ["proxy_basic"]
+        ):
+            raise GatewayDocumentError
         projection = self.projection_destination_ids
         if projection is not None and (
             self.entry_mode != "api"
@@ -95,33 +119,33 @@ class GatewayEndpoint(GatewayModel):
             raise GatewayDocumentError
         return value
 
-    @model_validator(mode="after")
-    def validate_url(self) -> Self:
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str, info: ValidationInfo) -> str:
         """Only local examples and the declared Copilot proxy may use plain HTTP."""
-        parsed = urlsplit(self.url)
+        if info.data.get("id") == COPILOT_PROXY_ID:
+            hostname = (info.context or {}).get("copilot_proxy_hostname")
+            if not isinstance(hostname, str) or not is_copilot_proxy_hostname(hostname):
+                raise GatewayDocumentError
+            origin = f"http://{hostname}:3128"
+            if value not in (origin, origin + "/"):
+                raise GatewayDocumentError
+            return value
+
+        parsed = urlsplit(value)
         _ = parsed.port
+        local = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         if (
-            not parsed.hostname
+            (parsed.scheme != "https" and not local)
+            or not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
-            or "?" in self.url
-            or "#" in self.url
-            or any(c.isspace() or c == "\\" or ord(c) < 32 or ord(c) == 127 for c in self.url)
+            or parsed.query
+            or parsed.fragment
+            or any(c.isspace() or c == "\\" or ord(c) < 32 for c in value)
         ):
             raise GatewayDocumentError
-        if self.id == COPILOT_PROXY_ID:
-            # Base declares this private listener; never derive it from an HTTPS route.
-            if (
-                self.entry_mode != "forward_proxy"
-                or self.caller_auth_modes != ["proxy_basic"]
-                or not COPILOT_PROXY_ORIGIN.fullmatch(self.url)
-            ):
-                raise GatewayDocumentError
-        elif parsed.scheme != "https" and not (
-            parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-        ):
-            raise GatewayDocumentError
-        return self
+        return value
 
 
 class GatewayCredentialMode(GatewayModel):

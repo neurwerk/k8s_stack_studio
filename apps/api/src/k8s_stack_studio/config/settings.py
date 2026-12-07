@@ -11,6 +11,7 @@ from pydantic import AliasChoices, Field, SecretStr, field_validator, model_vali
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from k8s_stack_studio.models.downloads import DownloadEntry, DownloadId
+from k8s_stack_studio.models.gateway import is_copilot_proxy_hostname
 from k8s_stack_studio.models.mcp import McpRegistration
 
 
@@ -210,6 +211,9 @@ class Settings(BaseSettings):
     gateway_catalog_file: str = Field(default="", validation_alias="STUDIO_GATEWAY_CATALOG_FILE")
     gateway_status_file: str = Field(default="", validation_alias="STUDIO_GATEWAY_STATUS_FILE")
     gateway_trust_file: str = Field(default="", validation_alias="STUDIO_GATEWAY_TRUST_FILE")
+    copilot_proxy_hostname: str = Field(
+        default="", validation_alias="STUDIO_COPILOT_PROXY_HOSTNAME"
+    )
     gateway_trust_required_version: str = Field(
         default="",
         validation_alias="STUDIO_GATEWAY_TRUST_REQUIRED_VERSION",
@@ -265,6 +269,14 @@ class Settings(BaseSettings):
     mcp_provider_admin_url: str = (
         "http://contextforge-providers.infra-agentgateway.svc.cluster.local:15000"
     )
+
+    @field_validator("copilot_proxy_hostname")
+    @classmethod
+    def validate_copilot_proxy_hostname(cls, value: str) -> str:
+        """Only an explicitly configured connector DNS name enables its catalog route."""
+        if value and not is_copilot_proxy_hostname(value):
+            raise ValueError("Copilot proxy requires a fully qualified connector hostname")  # noqa: TRY003
+        return value
 
     @model_validator(mode="after")
     def validate_mcp_setup(self) -> Self:

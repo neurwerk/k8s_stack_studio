@@ -184,10 +184,12 @@ def test_route_identity_header_rejects_malformed_or_incompatible(header, entry_m
         {"provider_credential_source": "global"},
         {"url": "http://proxy.example.test:8080"},
         {"url": "https://proxy.example.test:3128"},
+        {"url": "http://other.example.test:3128"},
         {"url": "http://user:password@proxy.example.test:3128"},
         {"url": "http://@proxy.example.test:3128"},
         {"url": "http://proxy.example.test:3128/path"},
         {"url": "http://proxy.example.test:3128?"},
+        {"url": "http://proxy.example.test:3128#"},
         {"url": "http://proxy.example.test:3128#fragment"},
     ],
 )
@@ -198,15 +200,62 @@ def test_http_proxy_requires_explicit_copilot_listener(change):
     route.update(id="copilot-forward-proxy", url="http://proxy.example.test:3128")
     route.update(change)
     entry["destinations"][0]["endpoint_ids"] = [route["id"]]
+    context = {"copilot_proxy_hostname": "proxy.example.test"}
     if change:
         with pytest.raises(ValueError):
-            GatewayCatalog.model_validate(data)
+            GatewayCatalog.model_validate(data, context=context)
     else:
-        assert GatewayCatalog.model_validate(data).endpoints[0].url == route["url"]
+        assert GatewayCatalog.model_validate(data, context=context).endpoints[0].url == route["url"]
         for group in ("self-hosted-api-providers", "external-api-providers", "mcp-servers"):
             misplaced = {**data, "external-subscription-providers": [], group: [entry]}
             with pytest.raises(ValueError):
-                GatewayCatalog.model_validate(misplaced)
+                GatewayCatalog.model_validate(misplaced, context=context)
+
+
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        "localhost",
+        "connector.localhost",
+        "127.0.0.1",
+        "[::1]",
+        "8.8.8.8",
+        "300.1.1.1",
+        "127.1",
+        "0x7f.0x1",
+        "connector..example.test",
+    ],
+)
+def test_connector_setting_rejects_non_dns_or_localhost(hostname, monkeypatch):
+    monkeypatch.setenv("STUDIO_COPILOT_PROXY_HOSTNAME", hostname)
+    with pytest.raises(ValueError, match="fully qualified connector hostname"):
+        Settings()
+
+
+def test_copilot_projection_uses_only_configured_hostname(projection, monkeypatch):
+    data = catalog()
+    entry = data["external-subscription-providers"][0]
+    route = entry["routes"][0]
+    route.update(id="copilot-forward-proxy", url="http://proxy.example.test:3128/")
+    entry["destinations"][0]["endpoint_ids"] = [route["id"]]
+    Path(projection.gateway_catalog_file).write_text(json.dumps(data))
+    permissions = frozenset(entry["destinations"][0]["required_permissions"])
+    with pytest.raises(GatewayUnavailableError):
+        gateway.gateway_view(projection, permissions)
+
+    monkeypatch.setenv("STUDIO_COPILOT_PROXY_HOSTNAME", "proxy.example.test")
+    settings = Settings(gateway_catalog_file=projection.gateway_catalog_file)
+    user_view = gateway.gateway_view(settings, permissions)
+    assert [endpoint.url for endpoint in user_view.catalog.endpoints] == [route["url"]]
+    assert gateway.gateway_view(settings, frozenset()).catalog.endpoints == []
+
+
+@pytest.mark.parametrize("suffix", ["?", "#"])
+def test_legacy_endpoint_keeps_empty_query_and_fragment(suffix):
+    data = catalog()
+    route = data["external-subscription-providers"][0]["routes"][0]
+    route["url"] += suffix
+    assert GatewayCatalog.model_validate(data).endpoints[0].url == route["url"]
 
 
 def test_environment_path_contract(monkeypatch):
