@@ -20,6 +20,7 @@ const DEFAULT_TEXT =
 
 export default function PolicyEnginePage() {
   const t = useTranslations("policy");
+  const example = useTranslations("policyExamples");
   const isPiiAdmin = useIsPiiAdmin();
   const [config, setConfig] = useState<ConfigState>(createDefaultState);
   const [showConfig, setShowConfig] = useState(false);
@@ -154,10 +155,10 @@ export default function PolicyEnginePage() {
               >
                 <option value="">{t("examples")}</option>
                 {getTemplateGroups().map(({ group, keys }) => (
-                  <optgroup key={group} label={group}>
+                  <optgroup key={group} label={example(group)}>
                     {keys.map((key) => (
                       <option key={key} value={key}>
-                        {key}
+                        {example(key)}
                       </option>
                     ))}
                   </optgroup>

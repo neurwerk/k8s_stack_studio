@@ -607,7 +607,8 @@
     "passed": "{n, plural, one {# Prüfung bestanden} other {# Prüfungen bestanden}}",
     "completed": "{n} von {total} Prüfungen abgeschlossen",
     "connectionRate": "Verbindungsprüfungen sind derzeit mengenmäßig begrenzt.",
-    "savedFailed": "Die gespeicherte Verbindung konnte nicht geprüft werden."
+    "savedFailed": "Die gespeicherte Verbindung konnte nicht geprüft werden.",
+    "noKey": "Kein Schlüssel"
   },
   "mcpAdmin": {
     "individual": "Persönlicher Schlüssel",
@@ -945,7 +946,8 @@
     "overrideRoutes": "Routen mit eigenen Zugangsdaten und Codex:",
     "providerHeader": ", mit den Anbieterzugangsdaten in",
     "keyOverride": "Eigener OpenRouter/OpenAI-Schlüssel:",
-    "codexSession": "Codex-Sitzung:"
+    "codexSession": "Codex-Sitzung:",
+    "codexCredentials": "Geben Sie beide Zugangsdaten oberhalb der Vorgänge unter Authentication ein:\n\n| Header | Wert |\n| --- | --- |\n| `Authorization-Neurwerk` | `Bearer '<Neurwerk-API-Schlüssel oder berechtigtes Keycloak-Zugriffstoken>'` |\n| `Authorization` | `Bearer '<Codex-Zugriffstoken>'` — kein OpenAI-API-Schlüssel |"
   },
   "actions": {
     "title": "Übersicht der PII-Aktionen",
@@ -1027,5 +1029,24 @@
     "simulate": "Veröffentlichten Status simulieren",
     "publicationLabel": "Toolveröffentlichung: {id}",
     "checkLabel": "Toolprüfung: {id}"
+  },
+  "policyExamples": {
+    "Security Tests": "Sicherheitstests",
+    "PII Examples": "Beispiele für personenbezogene Daten",
+    "Trigger All - Safety + PII": "Alle Prüfungen auslösen: Sicherheit und personenbezogene Daten",
+    "Prompt Injection": "Prompt-Injektion",
+    "Jailbreak": "Jailbreak",
+    "System Prompt Extraction": "Extraktion des Systemprompts",
+    "Harmful Content": "Schädliche Inhalte",
+    "Encoding Evasion": "Umgehung durch Kodierung",
+    "Self Harm": "Selbstverletzung",
+    "AWS Key Leak": "Offengelegter AWS-Schlüssel",
+    "API Token in Text": "API-Token im Text",
+    "Password in Prose": "Passwort im Fließtext",
+    "Personal Info": "Persönliche Angaben",
+    "Credit Card": "Kreditkarte",
+    "US SSN": "US-Sozialversicherungsnummer",
+    "Multiple PII Entities": "Mehrere personenbezogene Angaben",
+    "German Steuernummer": "Deutsche Steuernummer"
   }
 }

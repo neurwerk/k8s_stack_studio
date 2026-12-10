@@ -607,7 +607,8 @@
     "passed": "{n, plural, one {# controle geslaagd} other {# controles geslaagd}}",
     "completed": "{n} van {total} controles voltooid",
     "connectionRate": "Verbindingscontroles zijn tijdelijk beperkt.",
-    "savedFailed": "De opgeslagen verbinding kon niet worden gecontroleerd."
+    "savedFailed": "De opgeslagen verbinding kon niet worden gecontroleerd.",
+    "noKey": "Geen sleutel"
   },
   "mcpAdmin": {
     "individual": "Persoonlijke sleutel",
@@ -945,7 +946,8 @@
     "overrideRoutes": "Routes met eigen toegangsgegevens en Codex:",
     "providerHeader": ", met de toegangsgegevens van de provider in",
     "keyOverride": "Eigen OpenRouter/OpenAI-sleutel:",
-    "codexSession": "Codex-sessie:"
+    "codexSession": "Codex-sessie:",
+    "codexCredentials": "Vul beide toegangsgegevens boven de bewerkingen in bij Authentication:\n\n| Header | Waarde |\n| --- | --- |\n| `Authorization-Neurwerk` | `Bearer '<Neurwerk-API-sleutel of geldig Keycloak-toegangstoken>'` |\n| `Authorization` | `Bearer '<Codex-toegangstoken>'` — geen OpenAI-API-sleutel |"
   },
   "actions": {
     "title": "Overzicht van PII-acties",
@@ -1027,5 +1029,24 @@
     "simulate": "Gepubliceerde status simuleren",
     "publicationLabel": "Toolpublicatie: {id}",
     "checkLabel": "Toolcontrole: {id}"
+  },
+  "policyExamples": {
+    "Security Tests": "Beveiligingstests",
+    "PII Examples": "Voorbeelden van persoonsgegevens",
+    "Trigger All - Safety + PII": "Alle controles activeren: veiligheid en persoonsgegevens",
+    "Prompt Injection": "Promptinjectie",
+    "Jailbreak": "Jailbreak",
+    "System Prompt Extraction": "Systeemprompt achterhalen",
+    "Harmful Content": "Schadelijke inhoud",
+    "Encoding Evasion": "Omzeiling via codering",
+    "Self Harm": "Zelfbeschadiging",
+    "AWS Key Leak": "Gelekte AWS-sleutel",
+    "API Token in Text": "API-token in tekst",
+    "Password in Prose": "Wachtwoord in lopende tekst",
+    "Personal Info": "Persoonlijke gegevens",
+    "Credit Card": "Creditcard",
+    "US SSN": "Amerikaans socialezekerheidsnummer",
+    "Multiple PII Entities": "Meerdere persoonsgegevens",
+    "German Steuernummer": "Duits belastingnummer"
   }
 }

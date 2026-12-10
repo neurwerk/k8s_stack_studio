@@ -61,7 +61,7 @@ function operations(
      (profiles.has("openai-codex-responses-v1") && supports("openai-codex-responses-v1", "create")))) {
     const codex = profiles.has("openai-codex-responses-v1");
     result.push({ method: "post", path: "/responses", summary: codex ? t("codex") : t("response"),
-       description: codex ? "Set both credentials in Authentication above the operations:\n\n| Header | Value |\n| --- | --- |\n| `Authorization-Neurwerk` | `Bearer <Neurwerk API key or eligible Keycloak access token>` |\n| `Authorization` | `Bearer <Codex access token>` — not an OpenAI API key |" : undefined,
+       description: codex ? t("codexCredentials") : undefined,
        parameters: codex ? [{ name: "chatgpt-account-id", in: "header", required: false, schema: { type: "string" }, description: t("account") }] : undefined,
        body: jsonBody({ model, input: { description: t("prompt"), oneOf: [{ type: "string", minLength: 1 }, { type: "array", minItems: 1, items: { type: "object" } }] }, instructions: { type: "string", description: t("instructions") }, stream: { type: "boolean", default: codex, description: t("stream") }, store: { type: "boolean", description: t("store") }, max_output_tokens: { type: "integer", minimum: 1, description: t("maxOut") } }, ["model", "input"],
         { model: sampleModel, input: "Say hello briefly.", stream: codex, ...(codex ? { store: false } : {}) }) });

@@ -121,7 +121,7 @@ function McpRow({ item, connections, connectionsEnabled, checking, connectionErr
           </button>
         </td>
         <td className="px-4 py-3 text-xs font-normal leading-4 text-foreground">
-          {personal ? t("individual") : t("shared")}
+          {t(({ "individual-authentication": "individual", "shared-authentication": "shared", "no-authentication": "noKey" } as const)[item.authentication_model])}
         </td>
         <td className="min-w-56 space-y-1 px-4 py-3 text-xs font-normal leading-4 text-foreground" aria-live="polite">
           {label && <p className={!reason && summary.failed ? "text-error" : ""}>{label}</p>}

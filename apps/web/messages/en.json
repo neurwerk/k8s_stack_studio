@@ -607,7 +607,8 @@
     "passed": "{n, plural, one {# check passed} other {# checks passed}}",
     "completed": "{n} of {total} checks completed",
     "connectionRate": "Connection checks are temporarily rate limited.",
-    "savedFailed": "Could not check the saved connection."
+    "savedFailed": "Could not check the saved connection.",
+    "noKey": "No key"
   },
   "mcpAdmin": {
     "individual": "Individual key",
@@ -945,7 +946,8 @@
     "overrideRoutes": "Override and Codex routes:",
     "providerHeader": ", with the provider credential in",
     "keyOverride": "OpenRouter/OpenAI key override:",
-    "codexSession": "Codex session:"
+    "codexSession": "Codex session:",
+    "codexCredentials": "Set both credentials in Authentication above the operations:\n\n| Header | Value |\n| --- | --- |\n| `Authorization-Neurwerk` | `Bearer '<Neurwerk API key or eligible Keycloak access token>'` |\n| `Authorization` | `Bearer '<Codex access token>'` — not an OpenAI API key |"
   },
   "actions": {
     "title": "PII Actions Reference",
@@ -1027,5 +1029,24 @@
     "simulate": "Simulate published state",
     "publicationLabel": "Tool publication: {id}",
     "checkLabel": "Tool check: {id}"
+  },
+  "policyExamples": {
+    "Security Tests": "Security Tests",
+    "PII Examples": "PII Examples",
+    "Trigger All - Safety + PII": "Trigger All - Safety + PII",
+    "Prompt Injection": "Prompt Injection",
+    "Jailbreak": "Jailbreak",
+    "System Prompt Extraction": "System Prompt Extraction",
+    "Harmful Content": "Harmful Content",
+    "Encoding Evasion": "Encoding Evasion",
+    "Self Harm": "Self Harm",
+    "AWS Key Leak": "AWS Key Leak",
+    "API Token in Text": "API Token in Text",
+    "Password in Prose": "Password in Prose",
+    "Personal Info": "Personal Info",
+    "Credit Card": "Credit Card",
+    "US SSN": "US SSN",
+    "Multiple PII Entities": "Multiple PII Entities",
+    "German Steuernummer": "German Steuernummer"
   }
 }
