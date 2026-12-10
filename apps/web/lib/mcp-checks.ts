@@ -22,12 +22,12 @@ interface Driver {
 }
 
 export function skipReason(item: McpCatalogEntry, connection?: McpConnectionStatus): string {
-  if (!item.permitted) return "No permission";
-  if (item.publication && item.publication.state !== "published") return "Tools not published";
+  if (!item.permitted) return "permission";
+  if (item.publication && item.publication.state !== "published") return "unpublished";
   if (item.authentication_model === "individual-authentication") {
-    if (!connection || connection.message) return "Connection status unavailable";
-    if (connection.status === "connect required") return "Connect to run checks";
-    if (!["connected", "refresh pending"].includes(connection.status)) return "Connection status unavailable";
+    if (!connection || connection.message) return "statusUnavailable";
+    if (connection.status === "connect required") return "needConnection";
+    if (!["connected", "refresh pending"].includes(connection.status)) return "statusUnavailable";
   }
   return "";
 }
@@ -39,21 +39,23 @@ export function needsMcpMetadataRefresh(item: McpCatalogEntry, connection: McpCo
     (!!connectionError || !connection || !!connection.message || connection.status === "status unavailable"));
 }
 
-export function checkSummary(state?: IntegrationChecks): { label: string; failed: boolean } {
-  if (!state) return { label: "Not checked", failed: false };
+export function checkSummary(state: IntegrationChecks | undefined, t: (key: string, values?: Record<string, number>) => string): { label: string; failed: boolean } {
+  if (!state) return { label: t("notChecked"), failed: false };
   const values = Object.values(state.checks);
   const failed = values.filter((value) => value.result?.status === "failed").length;
   const unavailable = values.filter((value) => !!value.error).length;
   const total = state.tools?.reduce((count, tool) => count + Object.keys(tool.checks).length, 0) ?? 0;
-  const noun = total === 1 ? "check" : "checks";
-  const suffix = `${unavailable ? ` · ${String(unavailable)} unavailable` : ""}${state.busy ? " · checking…" : ""}`;
-  if (failed) return { label: `${String(failed)} of ${String(total)} ${noun} failed${suffix}`, failed: true };
-  if (unavailable) return { label: `${String(unavailable)} of ${String(total)} ${noun} unavailable${state.busy ? " · checking…" : ""}`, failed: false };
-  if (state.busy) return { label: "Checking…", failed: false };
-  if (state.message) return { label: state.message, failed: false };
-  if (!total) return { label: "No checks configured", failed: false };
+  const details: string[] = [];
+  if (failed) details.push(t("nFailed", { n: failed, total }));
+  if (unavailable) details.push(failed ? t("unavailableCount", { n: unavailable }) : t("nUnavailable", { n: unavailable, total }));
+  if (state.busy) details.push(t("checking"));
+  if (details.length) return { label: details.join(" · "), failed: failed > 0 };
+  if (state.message) return { label: t(state.message), failed: false };
+  if (!total) return { label: t("noChecks"), failed: false };
   const passed = values.filter((value) => value.result?.status === "passed").length;
-  return { label: passed === total ? `${String(total)} ${noun} passed` : values.length ? `${String(passed)} of ${String(total)} ${noun} completed` : "Not checked", failed: false };
+  const label = passed === total ? t("passed", { n: total }) : values.length
+    ? t("completed", { n: passed, total }) : t("notChecked");
+  return { label, failed: false };
 }
 
 // One controller per page visit. Three integration workers; tool calls within each
@@ -100,7 +102,7 @@ export class McpChecks {
       this.states = Object.fromEntries(Object.entries(this.states).filter(([key]) => key !== id));
     }
     for (const item of items) {
-      const reason = pending[item.id] ? "Refreshing integration…" : skipReason(item, connections[item.id]);
+      const reason = pending[item.id] ? "refresh" : skipReason(item, connections[item.id]);
       const version = `${String(revisions[item.id] ?? 0)}:${reason}`;
       if (this.versions.get(item.id) === version) continue;
       this.versions.set(item.id, version);

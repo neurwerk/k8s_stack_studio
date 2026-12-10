@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { fetchClients } from "@/lib/api/admin";
@@ -7,6 +8,7 @@ import { useIsKeycloakAdmin } from "@/lib/auth/roles";
 import type { KeycloakClient } from "@/lib/api/admin";
 
 export default function ClientsPage() {
+  const t = useTranslations("directory");
   const isAdmin = useIsKeycloakAdmin();
   const [clients, setClients] = useState<KeycloakClient[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,7 +35,7 @@ export default function ClientsPage() {
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError("Unable to load clients. Please try again.");
+        if (!controller.signal.aborted) setError("clientsFailed");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -48,10 +50,9 @@ export default function ClientsPage() {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="alert alert-error max-w-md flex-col p-6 text-center text-sm">
-          <p className="font-semibold">Access Denied</p>
+          <p className="font-semibold">{t("denied")}</p>
           <p className="mt-1">
-            You need the <code className="font-mono">keycloak-admin</code> role to
-            view clients.
+            {t("adminRole")}
           </p>
         </div>
       </div>
@@ -61,7 +62,7 @@ export default function ClientsPage() {
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <div className="text-muted-foreground animate-pulse">Loading clients…</div>
+        <div className="text-muted-foreground animate-pulse">{t("loadingClients")}</div>
       </div>
     );
   }
@@ -70,7 +71,7 @@ export default function ClientsPage() {
     return (
       <div className="p-6">
         <div className="alert alert-error text-sm" role="alert">
-          {error}
+          {t(error)}
         </div>
       </div>
     );
@@ -80,7 +81,7 @@ export default function ClientsPage() {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="text-center text-muted-foreground">
-          <p className="text-sm font-medium">No clients found</p>
+          <p className="text-sm font-medium">{t("noClients")}</p>
         </div>
       </div>
     );
@@ -88,20 +89,20 @@ export default function ClientsPage() {
 
   return (
     <div className="mx-auto max-w-[1600px] p-4 sm:p-6">
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight">OIDC Clients</h1>
+      <h1 className="mb-6 text-2xl font-semibold tracking-tight">{t("clientsTitle")}</h1>
       <p className="mb-4 text-sm text-muted-foreground">
-        Read-only public and confidential client metadata. Secrets are never shown.
+        {t("clientsIntro")}
       </p>
 
       <div className="overflow-x-auto rounded-lg border border-border bg-card">
         <table className="table w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-muted-foreground">
-              <th className="px-4 py-3 font-medium">Client ID</th>
-              <th className="px-4 py-3 font-medium">Name</th>
-              <th className="px-4 py-3 font-medium">Description</th>
-              <th className="px-4 py-3 font-medium">Status</th>
-              <th className="px-4 py-3 font-medium">Access type</th>
+              <th className="px-4 py-3 font-medium">{t("clientId")}</th>
+              <th className="px-4 py-3 font-medium">{t("name")}</th>
+              <th className="px-4 py-3 font-medium">{t("description")}</th>
+              <th className="px-4 py-3 font-medium">{t("status")}</th>
+              <th className="px-4 py-3 font-medium">{t("access")}</th>
             </tr>
           </thead>
           <tbody>
@@ -120,16 +121,16 @@ export default function ClientsPage() {
                 <td className="px-4 py-3">
                   {client.enabled ? (
                     <span className="badge badge-success badge-outline text-xs font-medium">
-                      Enabled
+                      {t("enabled")}
                     </span>
                   ) : (
                     <span className="badge badge-error badge-outline text-xs font-medium">
-                      Disabled
+                      {t("disabled")}
                     </span>
                   )}
                 </td>
                 <td className="px-4 py-3 text-muted-foreground">
-                  {client.public ? "Public" : "Confidential"}
+                  {client.public ? t("public") : t("confidential")}
                 </td>
               </tr>
             ))}
@@ -144,9 +145,9 @@ export default function ClientsPage() {
             setFirst(Math.max(0, first - 25));
           }}
         >
-          Previous
+          {t("previous")}
         </button>
-        <span>Page {first / 25 + 1}</span>
+        <span>{t("page", { page: first / 25 + 1 })}</span>
         <button
           className="btn btn-outline btn-sm"
           disabled={loading || !!error || !hasMore}
@@ -154,7 +155,7 @@ export default function ClientsPage() {
             setFirst(first + 25);
           }}
         >
-          Next
+          {t("next")}
         </button>
       </div>
     </div>

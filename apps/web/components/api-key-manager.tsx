@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "next-intl";
 import { BellRing, KeyIcon, Loader2, Plus, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { inheritedNoticeOverrides, NoticeControls, NoticeSettings } from "@/components/notice-preferences";
@@ -23,12 +24,14 @@ interface ApiKeyManagerProps {
 
 const API_KEY_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._\x2d]{0,63}$/;
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Unavailable" : date.toLocaleDateString();
-}
-
 export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailable = false, asPage = false }: ApiKeyManagerProps) {
+  const t = useTranslations("keys");
+  const locale = useLocale();
+  function formatDate(value: string): string {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? t("unavailable") : date.toLocaleDateString(locale);
+  }
+
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +67,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
       if (requestId === keyRequestId.current) setKeys(data);
     } catch {
       if (requestId === keyRequestId.current)
-        setError("Unable to load Neurwerk access keys. Please try again.");
+        setError("loadError");
     } finally {
       if (requestId === keyRequestId.current) setLoading(false);
     }
@@ -86,7 +89,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
       if (requestId === permissionRequestId.current) {
         setPermissions([]);
         setSelectedPermissions([]);
-        setPermissionsError("Unable to load available permissions. Please try again.");
+        setPermissionsError("permissionsError");
       }
     } finally {
       if (requestId === permissionRequestId.current) setPermissionsLoading(false);
@@ -125,7 +128,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
       })
       .catch(() => {
         if (requestId === noticeRequestId.current)
-          setNoticeLoadError("Unable to load profile notices. A new key will inherit your profile settings.");
+          setNoticeLoadError("noticeError");
       })
       .finally(() => {
         if (requestId === noticeRequestId.current) setNoticeLoading(false);
@@ -191,12 +194,12 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
           await saveNoticeOverrides(result.id, chosenNotices);
           setNoticesSaved(true);
         } catch {
-          setNoticeSaveError("Key created, but notice settings could not be saved. Open Notice settings to retry.");
+          setNoticeSaveError("noticeSaveError");
           setNoticeKeyId(result.id);
         }
       }
     } catch {
-      setPermissionsError("Unable to create the Neurwerk access key. Please try again.");
+      setPermissionsError("createError");
     } finally {
       setCreating(false);
     }
@@ -210,7 +213,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
       if (noticeKeyId === keyId) setNoticeKeyId(null);
       await loadKeys();
     } catch {
-      setError("Unable to revoke the Neurwerk access key. Please try again.");
+      setError("revokeError");
     } finally {
       setActionLoading(null);
     }
@@ -219,8 +222,8 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
   return (
     <section className="card mt-6 border border-border bg-card p-6" aria-labelledby="api-keys-heading">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        {asPage ? <h1 id="api-keys-heading" className="text-2xl font-semibold tracking-tight">Neurwerk access keys</h1>
-          : <h2 id="api-keys-heading" className="text-lg font-semibold tracking-tight">Neurwerk access keys</h2>}
+        {asPage ? <h1 id="api-keys-heading" className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
+          : <h2 id="api-keys-heading" className="text-lg font-semibold tracking-tight">{t("title")}</h2>}
         {canManage && (
           <button
             type="button"
@@ -228,14 +231,13 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
             className="btn btn-primary btn-sm gap-1.5"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            Create access key
+            {t("createAccess")}
           </button>
         )}
       </div>
 
       <p className="mb-4 text-sm text-muted-foreground">
-        These keys identify callers to the AI Gateway. Global or override provider credentials are separate.
-        Each key retains its own permission grants, expiry and revocation.
+        {t("intro")}
       </p>
 
       {error && (
@@ -243,7 +245,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
           role="alert"
           className="alert alert-error mb-4 flex-wrap gap-2 text-sm"
         >
-          <span>{error}</span>
+          <span>{t(error)}</span>
           <button
             type="button"
             onClick={() => {
@@ -251,7 +253,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
             }}
             className="underline hover:no-underline"
           >
-            Retry
+            {t("retry")}
           </button>
         </div>
       )}
@@ -265,20 +267,19 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
             void handleCreate();
           }}
         >
-          <h3 className="text-sm font-semibold">Create Neurwerk access key</h3>
+          <h3 className="text-sm font-semibold">{t("createHeading")}</h3>
           <p id="api-key-immutable-help" className="mt-1 text-sm text-muted-foreground">
-            Permissions and expiry are immutable. Create a replacement key if these settings need to
-            change.
+            {t("immutable")}
           </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="api-key-name" className="mb-2 block text-sm font-medium">
-                Key name
+                {t("name")}
               </label>
               <input
                 id="api-key-name"
                 type="text"
-                placeholder="e.g. deployment-cli"
+                placeholder={t("example")}
                 value={newKeyName}
                 onChange={(event) => {
                   setNewKeyName(event.target.value);
@@ -292,13 +293,12 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
                 autoFocus
               />
               <p id="api-key-name-help" className="mt-1 text-xs text-muted-foreground">
-                Use 1 to 64 letters, numbers, periods, underscores, or hyphens. Start with a letter
-                or number.
+                {t("nameRules")}
               </p>
             </div>
             <div>
               <label htmlFor="api-key-expiry" className="mb-2 block text-sm font-medium">
-                Expiry (days)
+                {t("expiry")}
               </label>
               <input
                 id="api-key-expiry"
@@ -315,21 +315,20 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
                  className="input input-bordered w-full bg-base-100 text-sm"
               />
               <p id="api-key-expiry-help" className="mt-1 text-xs text-muted-foreground">
-                Choose from 1 to 365 days.
+                {t("range")}
               </p>
             </div>
           </div>
 
           <fieldset className="mt-5 rounded-lg border border-border bg-card px-4 pb-4 pt-2">
-            <legend className="px-2 text-sm font-semibold">Permissions</legend>
-            <p className="text-xs text-muted-foreground">Choose what this key can access.</p>
+            <legend className="px-2 text-sm font-semibold">{t("permissions")}</legend>
+            <p className="text-xs text-muted-foreground">{t("choose")}</p>
             {permissionsLoading && (
               <p
                 className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"
                 aria-live="polite"
               >
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading available
-                permissions...
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {t("loadingPermissions")}
               </p>
             )}
             {permissionsError && (
@@ -337,7 +336,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
                 role="alert"
                 className="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive"
               >
-                <span>{permissionsError}</span>
+                <span>{t(permissionsError)}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -345,13 +344,13 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
                   }}
                   className="underline hover:no-underline"
                 >
-                  Retry
+                  {t("retry")}
                 </button>
               </div>
             )}
             {!permissionsLoading && !permissionsError && permissions.length === 0 && (
               <p className="mt-2 text-sm text-muted-foreground">
-                No permissions are currently available for this user.
+                {t("none")}
               </p>
             )}
             {permissions.length > 0 && (
@@ -368,8 +367,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
                     }}
                   />
                   <span>
-                    Select all permissions · {selectedPermissions.length} of {permissions.length}{" "}
-                    selected
+                    {t("selectAll", { selected: selectedPermissions.length, total: permissions.length })}
                   </span>
                 </label>
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -400,15 +398,15 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
 
           {isSelf && noticeAvailable && (
             <fieldset className="mt-5 rounded-lg border border-border bg-card px-4 pb-4 pt-2">
-              <legend className="px-2 text-sm font-semibold">Notice settings</legend>
+              <legend className="px-2 text-sm font-semibold">{t("notices")}</legend>
               <p className="text-xs text-muted-foreground">
-                This key inherits your profile notices unless you choose overrides here.
+                {t("inherit")}
               </p>
-              {noticeLoading && <p className="mt-3 text-sm text-muted-foreground">Loading profile notices…</p>}
+              {noticeLoading && <p className="mt-3 text-sm text-muted-foreground">{t("loadingNotices")}</p>}
               {noticeLoadError && <p role="alert" className="mt-3 text-sm text-destructive">
-                {noticeLoadError}{" "}
+                {t(noticeLoadError)}{" "}
                 <button type="button" className="underline hover:no-underline"
-                  onClick={loadNoticeProfile}>Retry</button>
+                  onClick={loadNoticeProfile}>{t("retry")}</button>
               </p>}
               {noticeProfile && <NoticeControls values={noticeOverrides} profile={noticeProfile} isKey
                 onChange={(next) => { setNoticeOverrides(next); }} />}
@@ -422,14 +420,14 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
               className="btn btn-primary btn-sm gap-1.5"
             >
               {creating && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-              Create key
+              {t("create")}
             </button>
             <button
               type="button"
               onClick={closeCreateForm}
               className="btn btn-outline btn-sm"
             >
-              Cancel
+              {t("cancel")}
             </button>
           </div>
         </form>
@@ -440,15 +438,15 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
           className="card mb-4 border border-success bg-base-100 p-4 text-sm"
           role="status"
         >
-          <p className="font-semibold">Neurwerk access key created</p>
+          <p className="font-semibold">{t("created")}</p>
           <p className="mt-2 break-all font-mono text-xs">{newKeyResult.api_key}</p>
-          <p className="mt-2 text-xs">Permissions: {newKeyResult.permissions.join(", ")}</p>
+          <p className="mt-2 text-xs">{t("grants", { permissions: newKeyResult.permissions.join(", ") })}</p>
           {createdExpiryDays !== null && (
-            <p className="mt-1 text-xs">Expires in {createdExpiryDays} days.</p>
+            <p className="mt-1 text-xs">{t("expiresIn", { days: createdExpiryDays })}</p>
           )}
-          {noticesSaved && <p className="mt-2 text-xs">Notice settings saved. Changes may take up to 5 minutes to take effect.</p>}
-          {noticeSaveError && <p role="alert" className="mt-2 text-xs text-destructive">{noticeSaveError}</p>}
-          <p className="mt-2 text-xs">Copy this key now. It will not be shown again.</p>
+          {noticesSaved && <p className="mt-2 text-xs">{t("saved")}</p>}
+          {noticeSaveError && <p role="alert" className="mt-2 text-xs text-destructive">{t(noticeSaveError)}</p>}
+          <p className="mt-2 text-xs">{t("copy")}</p>
           <button
             type="button"
             onClick={() => {
@@ -456,7 +454,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
             }}
             className="mt-2 underline hover:no-underline"
           >
-            Dismiss
+            {t("dismiss")}
           </button>
         </div>
       )}
@@ -464,7 +462,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
       {newKeyResult && !loading && keys.length > 0 && (
         <div className="mb-4">
           <hr className="border-border" />
-          <h3 className="mt-4 text-sm font-semibold">Saved keys</h3>
+          <h3 className="mt-4 text-sm font-semibold">{t("savedKeys")}</h3>
         </div>
       )}
 
@@ -474,14 +472,14 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
           role="status"
           aria-live="polite"
         >
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> Loading Neurwerk access keys...
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> {t("loadingKeys")}
         </div>
       )}
 
       {!loading && keys.length === 0 && !error && !showCreateForm && (
         <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
           <KeyIcon className="mb-2 h-8 w-8" aria-hidden="true" />
-          <p className="text-sm">No Neurwerk access keys yet</p>
+          <p className="text-sm">{t("noKeys")}</p>
         </div>
       )}
 
@@ -491,19 +489,19 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
             <thead>
               <tr className="border-b border-border text-muted-foreground">
                 <th scope="col" className="px-3 py-2 font-medium">
-                  Name
+                  {t("keyName")}
                 </th>
                 <th scope="col" className="px-3 py-2 font-medium">
-                  Key prefix
+                  {t("prefix")}
                 </th>
                 <th scope="col" className="px-3 py-2 font-medium">
-                  Permissions
+                  {t("permissions")}
                 </th>
                 <th scope="col" className="px-3 py-2 font-medium">
-                  Expires
+                  {t("expires")}
                 </th>
                 <th scope="col" className="px-3 py-2 font-medium">
-                  Actions
+                  {t("actions")}
                 </th>
               </tr>
             </thead>
@@ -533,7 +531,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
                         ) : (
                           <XCircle className="h-3 w-3" aria-hidden="true" />
                         )}
-                        Revoke
+                        {t("revoke")}
                       </button>
                     )}
                     {isSelf && noticeAvailable && !key.revoked && (
@@ -544,7 +542,7 @@ export function ApiKeyManager({ userId, canManage, isSelf = false, noticeAvailab
                         onClick={() => setNoticeKeyId(noticeKeyId === key.id ? null : key.id)}
                       >
                         <BellRing className="h-3 w-3" aria-hidden="true" />
-                        Notice settings
+                        {t("notices")}
                       </button>
                     )}
                   </td>

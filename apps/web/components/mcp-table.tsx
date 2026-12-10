@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "next-intl";
 import { Fragment, useState, useEffect } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { McpConnection } from "@/components/mcp-connection";
@@ -23,6 +24,7 @@ interface TableProps {
 }
 
 export function McpTable(props: TableProps) {
+  const t = useTranslations("mcp");
   const [, render] = useState(0);
   const [checks] = useState(() => new McpChecks({
     tools: fetchMcpTools,
@@ -45,7 +47,7 @@ export function McpTable(props: TableProps) {
       <table className="table w-full text-left text-sm">
         <thead>
           <tr className="border-b border-border text-muted-foreground">
-            {["MCP", "Authentication type", "Checks / account", "Actions"].map((title) => (
+            {["MCP", t("authType"), t("checks"), t("actions")].map((title) => (
               <th key={title} className="px-4 py-3 font-medium">{title}</th>
             ))}
           </tr>
@@ -62,20 +64,23 @@ export function McpTable(props: TableProps) {
 }
 
 function CheckedAt({ value }: { value: string }) {
+  const t = useTranslations("mcp");
+  const locale = useLocale();
   const date = new Date(value);
   const today = date.toDateString() === new Date().toDateString();
   return (
-    <time dateTime={value} title={date.toLocaleString()} className="block text-xs font-normal leading-4 text-foreground">
-      Checked {date.toLocaleString(undefined, {
+    <time dateTime={value} title={date.toLocaleString(locale)} className="block text-xs font-normal leading-4 text-foreground">
+      {t("checked", { time: date.toLocaleString(locale, {
         ...(today ? {} : { month: "short", day: "numeric", year: "numeric" }),
         hour: "2-digit", minute: "2-digit",
-      })}
+      }) })}
     </time>
   );
 }
 
 function McpRow({ item, connections, connectionsEnabled, checking, connectionError, connectionRetryUntil, statusRetryUntil, onRefresh, pendingRefresh, state, onRecheck }:
   TableProps & { item: McpCatalogEntry; state?: IntegrationChecks; onRecheck: () => void }) {
+  const t = useTranslations("mcp");
   const [expanded, setExpanded] = useState(false);
   // A clock only unlocks the manual action. It never starts another check.
   const [now, setNow] = useState(() => Date.now());
@@ -87,8 +92,8 @@ function McpRow({ item, connections, connectionsEnabled, checking, connectionErr
   }, [retryUntil]);
   const personal = item.authentication_model === "individual-authentication";
   const connection = connections[item.id];
-  const reason = pendingRefresh[item.id] ? "Refreshing integration…" : skipReason(item, connectionError ? undefined : connection);
-  const summary = checkSummary(state);
+  const reason = pendingRefresh[item.id] ? "refresh" : skipReason(item, connectionError ? undefined : connection);
+  const summary = checkSummary(state, t);
   const configuredChecks = state?.tools?.reduce((count, tool) => count + Object.keys(tool.checks).length, 0) ?? 0;
   const allPassed = configuredChecks > 0 && !state?.busy && !state?.message &&
     Object.values(state?.checks ?? {}).filter((check) => check.result?.status === "passed").length === configuredChecks;
@@ -98,9 +103,9 @@ function McpRow({ item, connections, connectionsEnabled, checking, connectionErr
     return timestamp ? [timestamp] : [];
   }).sort().at(-1);
   const accounts = [...new Set(results.filter((result) => result.status === "passed" && result.display_value !== null)
-    .map((result) => `${result.display_label ?? "Account"}: ${result.display_value ?? ""}`))];
+    .map((result) => `${result.display_label ?? t("account")}: ${result.display_value ?? ""}`))];
   const label = checking && personal && !connection && !connectionError
-    ? "Checking connection…" : reason || (allPassed ? "" : summary.label);
+    ? t("checkingConnection") : reason ? t(reason) : (allPassed ? "" : summary.label);
   const metadataUnavailable = needsMcpMetadataRefresh(item, connection, connectionsEnabled, connectionError);
   const unavailableErrors = [...new Set(Object.values(state?.checks ?? {}).flatMap((check) => check.error ? [check.error] : []))];
 
@@ -116,17 +121,17 @@ function McpRow({ item, connections, connectionsEnabled, checking, connectionErr
           </button>
         </td>
         <td className="px-4 py-3 text-xs font-normal leading-4 text-foreground">
-          {personal ? "Individual key" : "Shared key"}
+          {personal ? t("individual") : t("shared")}
         </td>
         <td className="min-w-56 space-y-1 px-4 py-3 text-xs font-normal leading-4 text-foreground" aria-live="polite">
           {label && <p className={!reason && summary.failed ? "text-error" : ""}>{label}</p>}
-          {!reason && unavailableErrors.map((message) => <p key={message} className="max-w-sm">{message}</p>)}
+          {!reason && unavailableErrors.map((message) => <p key={message} className="max-w-sm">{t(message)}</p>)}
           {checkedAt && <CheckedAt value={checkedAt} />}
           {accounts.map((account) => <p key={account} className="max-w-sm break-words">{account}</p>)}
           {personal && !reason && connection?.status === "refresh pending" &&
-            <p>Connection refresh pending</p>}
+            <p>{t("pending")}</p>}
           {personal && (connectionError || connection?.message) && <p role="alert" className="max-w-sm text-error">
-            {connectionError || connection?.message}
+            {connectionError ? t(connectionError) : connection?.message === "Connection checks are temporarily rate limited." ? t("connectionRate") : connection?.message === "Could not check the saved connection." ? t("savedFailed") : connection?.message && t.has(connection.message) ? t(connection.message) : t("statusUnavailable")}
           </p>}
         </td>
         <td className="px-4 py-3 text-xs font-normal leading-4">
@@ -134,33 +139,33 @@ function McpRow({ item, connections, connectionsEnabled, checking, connectionErr
             {item.permitted && (!reason || metadataUnavailable || pendingRefresh[item.id]) && <button type="button" className="link link-primary inline-flex h-4 items-center text-xs font-normal leading-4 disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50"
               disabled={!!pendingRefresh[item.id] || checking && personal || !!state?.busy || now < retryUntil}
               onClick={() => { if (metadataUnavailable) void onRefresh(item.id); else onRecheck(); }}>
-              {Object.keys(state?.checks ?? {}).length ? "Recheck" : "Run checks"}
+              {Object.keys(state?.checks ?? {}).length ? t("recheck") : t("run")}
             </button>}
             {personal && item.permitted && connectionsEnabled && <McpConnection id={item.id}
               appearance="link" status={connection?.status} onRefresh={() => void onRefresh(item.id)} />}
           </div>
           {item.permitted && item.publication?.state !== "published" && item.publication && (
              <p className="mt-2 text-foreground">
-              {item.publication.state === "error" ? "Publication failed" : item.publication.state === "unavailable"
-                ? "Publication status unavailable" : "Tool discovery pending"}
+              {item.publication.state === "error" ? t("pubFailed") : item.publication.state === "unavailable"
+                ? t("pubUnavailable") : t("discoveryPending")}
             </p>
           )}
-          {!item.permitted && <span>Ask an operator for access</span>}
+          {!item.permitted && <span>{t("ask")}</span>}
         </td>
       </tr>
       <tr id={`mcp-tools-${item.id}`} hidden={!expanded} className="border-b border-border bg-muted/20 text-xs leading-4">
         <td colSpan={4} className="px-4 py-4 text-xs leading-4 sm:px-8">
           {state?.message && <p className="mb-3 text-muted-foreground">{state.message}</p>}
-          {state?.busy && !state.tools && <p role="status" className="text-muted-foreground">Loading tools…</p>}
-          {state?.tools?.length === 0 && <p className="text-muted-foreground">No approved tools are currently available.</p>}
+          {state?.busy && !state.tools && <p role="status" className="text-muted-foreground">{t("loadingTools")}</p>}
+          {state?.tools?.length === 0 && <p className="text-muted-foreground">{t("noTools")}</p>}
           {state?.tools && <table className="table w-full text-sm">
-            <thead><tr><th>Tool</th><th>Description</th><th>Configured checks</th></tr></thead>
+            <thead><tr><th>{t("tool")}</th><th>{t("desc")}</th><th>{t("configured")}</th></tr></thead>
             <tbody className="text-xs leading-4">{state.tools.map((tool) => <tr key={tool.name} className="align-top">
               <td className="break-all text-xs font-medium leading-4 text-foreground">{tool.name}</td>
               <td className="max-w-xl text-xs leading-4"><ToolDescription description={tool.description} /></td>
               <td className="min-w-64 text-xs leading-4">{Object.keys(tool.checks).length ? Object.entries(tool.checks).map(([id, check]) => (
                 <ToolCheck key={id} check={check} value={state.checks[id]} busy={state.busy} />
-              )) : <span>No check configured</span>}</td>
+              )) : <span>{t("noCheck")}</span>}</td>
             </tr>)}</tbody>
           </table>}
         </td>
@@ -177,6 +182,7 @@ function prettyResult(value: string): string {
 }
 
 function ToolDescription({ description }: { description: string }) {
+  const t = useTranslations("mcp");
   const [expanded, setExpanded] = useState(false);
   const long = description.length > 160;
   return (
@@ -186,23 +192,24 @@ function ToolDescription({ description }: { description: string }) {
       </p>
       {long && <button type="button" className="link link-primary text-xs font-normal"
         aria-expanded={expanded} onClick={() => { setExpanded(!expanded); }}>
-        {expanded ? "Show less" : "Show more"}
+        {expanded ? t("less") : t("more")}
       </button>}
     </div>
   );
 }
 
 function ToolCheck({ check, value, busy }: { check: McpCheck; value?: CheckState; busy: boolean }) {
+  const t = useTranslations("mcp");
   const [expanded, setExpanded] = useState(false);
   const failed = value?.result?.status === "failed";
   const result = value?.result?.result ? prettyResult(value.result.result) : "";
-  const error = value?.error ?? (failed ? "Check failed." : null);
-  const status = failed ? "Failed" : error ? "Unavailable" : value?.running ? "Checking…" : busy ? "Queued…" : "";
+  const error = (value?.error ? t(value.error) : null) ?? (failed ? t("failed") : null);
+  const status = failed ? t("failure") : error ? t("unavailable") : value?.running ? t("checking") : busy ? t("queued") : "";
   return (
     <div className="mb-3 last:mb-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button type="button" aria-expanded={expanded}
-          aria-label={`${expanded ? "Hide" : "Show"} input and output for ${check.name}`}
+          aria-label={t(expanded ? "hideIO" : "showIO", { name: check.name })}
           className="-ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-muted hover:text-primary"
           onClick={() => { setExpanded(!expanded); }}>
           {check.name}
@@ -214,13 +221,13 @@ function ToolCheck({ check, value, busy }: { check: McpCheck; value?: CheckState
       </div>
       {expanded && <div className="mt-2 space-y-2 pl-4">
         <div>
-          <p className="mb-1 font-medium">Input</p>
+          <p className="mb-1 font-medium">{t("input")}</p>
           <pre className="max-h-48 max-w-xl overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-card p-2 font-mono">{JSON.stringify(check.arguments, null, 2)}</pre>
         </div>
         {error && <p role="alert" className="text-error">{error}</p>}
         <div>
-          <p className="mb-1 font-medium">Output</p>
-          <pre className="max-h-64 max-w-xl overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-card p-2 font-mono">{result.length ? result : "No output available."}</pre>
+          <p className="mb-1 font-medium">{t("output")}</p>
+          <pre className="max-h-64 max-w-xl overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-card p-2 font-mono">{result.length ? result : t("noOutput")}</pre>
         </div>
       </div>}
     </div>

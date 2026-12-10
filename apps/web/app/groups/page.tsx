@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { fetchGroups } from "@/lib/api/admin";
@@ -7,6 +8,7 @@ import type { AdminGroup } from "@/lib/api/admin";
 import { useIsKeycloakAdmin } from "@/lib/auth/roles";
 
 export default function GroupsPage() {
+  const t = useTranslations("directory");
   const isAdmin = useIsKeycloakAdmin();
   const [groups, setGroups] = useState<AdminGroup[]>([]);
   const [search, setSearch] = useState("");
@@ -34,7 +36,7 @@ export default function GroupsPage() {
             }
           })
           .catch(() => {
-            if (!controller.signal.aborted) setError("Unable to load groups. Please try again.");
+            if (!controller.signal.aborted) setError("groupsFailed");
           })
           .finally(() => {
             if (!controller.signal.aborted) setLoading(false);
@@ -51,7 +53,7 @@ export default function GroupsPage() {
   if (!isAdmin)
     return (
       <div className="flex h-full items-center justify-center text-sm text-error">
-        The keycloak-admin role is required.
+        {t("adminRole")}
       </div>
     );
 
@@ -59,14 +61,14 @@ export default function GroupsPage() {
     <div className="mx-auto max-w-[1600px] p-4 sm:p-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Groups</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("groups")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Read-only Keycloak group hierarchy and access.
+            {t("groupsIntro")}
           </p>
         </div>
         <input
-          aria-label="Search groups"
-          placeholder="Search groups…"
+          aria-label={t("searchGroups")}
+          placeholder={t("groupsHint")}
           value={search}
           onChange={(event) => {
             setSearch(event.target.value);
@@ -77,16 +79,16 @@ export default function GroupsPage() {
       </div>
       {error && (
         <div className="alert alert-error mb-4 text-sm" role="alert">
-          {error}
+          {t(error)}
         </div>
       )}
       <div className="overflow-x-auto rounded-lg border border-border bg-card">
         <table className="table w-full text-left text-sm">
           <thead className="border-b border-border text-muted-foreground">
             <tr>
-              <th className="px-4 py-3">Group</th>
-              <th className="px-4 py-3">Path</th>
-              <th className="px-4 py-3">Subgroups</th>
+              <th className="px-4 py-3">{t("group")}</th>
+              <th className="px-4 py-3">{t("path")}</th>
+              <th className="px-4 py-3">{t("subgroups")}</th>
             </tr>
           </thead>
           <tbody>
@@ -104,14 +106,14 @@ export default function GroupsPage() {
             {!loading && !error && !groups.length && (
               <tr>
                 <td colSpan={3} className="px-4 py-8 text-center text-muted-foreground">
-                  No groups found.
+                  {t("noGroups")}
                 </td>
               </tr>
             )}
             {loading && (
               <tr>
                 <td colSpan={3} className="px-4 py-8 text-center text-muted-foreground">
-                  Loading groups…
+                  {t("loadingGroups")}
                 </td>
               </tr>
             )}
@@ -126,9 +128,9 @@ export default function GroupsPage() {
             setFirst(Math.max(0, first - 25));
           }}
         >
-          Previous
+          {t("previous")}
         </button>
-        <span>Page {first / 25 + 1}</span>
+        <span>{t("page", { page: first / 25 + 1 })}</span>
         <button
           className="btn btn-outline btn-sm"
           disabled={loading || !!error || !hasMore}
@@ -136,7 +138,7 @@ export default function GroupsPage() {
             setFirst(first + 25);
           }}
         >
-          Next
+          {t("next")}
         </button>
       </div>
     </div>

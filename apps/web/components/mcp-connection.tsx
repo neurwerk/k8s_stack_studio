@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { KeyRound } from "lucide-react";
 import { connectMcp, mcpError } from "@/lib/api/mcp";
@@ -35,6 +36,7 @@ export function McpConnection({
   appearance?: "button" | "link";
   confirmReauthorize?: boolean;
 }) {
+  const t = useTranslations("mcp");
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
@@ -56,7 +58,7 @@ export function McpConnection({
       const flow = pending.current;
       if (!flow || !isMcpOAuthCallback(event, flow.popup, flow.callbackOrigin)) return;
       if (event.data.status === "error") {
-        setError("Sign-in did not complete. Studio could not confirm the provider connection.");
+        setError("signin");
       }
       // Notification is only a hint. Always read the authenticated native status,
       // never trust a popup's status as proof of a stored connection.
@@ -86,7 +88,7 @@ export function McpConnection({
     // Open synchronously in the click handler so browsers do not block the popup.
     const popup = window.open("about:blank", "_blank", "popup,width=600,height=750");
     if (!popup) {
-      setError("Allow popups to connect your provider account.");
+      setError("popup");
       return;
     }
     pending.current = { popup, callbackOrigin: "" };
@@ -116,7 +118,7 @@ export function McpConnection({
       <div className={confirmReauthorize ? "flex flex-wrap justify-end gap-2" : ""}>
         {confirming && <button type="button" className="btn btn-sm btn-ghost" disabled={busy}
           onClick={() => { setConfirming(false); }}>
-          Cancel
+          {t("cancel")}
         </button>}
         <button
           type="button"
@@ -135,16 +137,16 @@ export function McpConnection({
         >
           {confirmReauthorize && appearance === "button" && <KeyRound className="h-4 w-4" aria-hidden />}
           {busy
-            ? "Authorizing…"
-            : confirming ? "Authorize"
+            ? t("authorizing")
+            : confirming ? t("authorize")
             : status === "connected" || status === "refresh pending"
-              ? "Reauthorize"
-              : "Connect"}
+              ? t("reauthorize")
+              : t("connect")}
         </button>
       </div>
       {error && (
         <p role="alert" className={appearance === "link" ? "max-w-xs text-xs text-error" : "max-w-xs text-sm text-error"}>
-          {error}
+          {t(error)}
         </p>
       )}
     </div>

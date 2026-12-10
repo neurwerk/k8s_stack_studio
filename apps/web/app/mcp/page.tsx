@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMcpCatalog, fetchMcpConnection, fetchMcpConnections, mcpError } from "@/lib/api/mcp";
 import type { McpCatalogEntry, McpConnectionStatus } from "@/lib/api/mcp";
@@ -11,9 +12,10 @@ import { McpRefresh, waitForMcpRetry } from "@/lib/mcp-refresh";
 type RefreshResult = [PromiseSettledResult<McpCatalogEntry[]>, PromiseSettledResult<McpConnectionStatus | null>];
 
 export default function McpPage() {
+  const t = useTranslations("mcp");
   const session = useVerifiedSession();
   if (!session.mcp_catalog_available) {
-    return <p className="p-6 text-sm text-muted-foreground">MCP integrations are not enabled.</p>;
+    return <p className="p-6 text-sm text-muted-foreground">{t("disabled")}</p>;
   }
   return (
     <McpCatalog
@@ -24,6 +26,7 @@ export default function McpPage() {
 }
 
 function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
+  const t = useTranslations("mcp");
   const [items, setItems] = useState<McpCatalogEntry[]>([]);
   const [revisions, setRevisions] = useState<Record<string, number>>({});
   const [pendingRefresh, setPendingRefresh] = useState<Record<string, boolean>>({});
@@ -181,7 +184,7 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
       })
       .catch(() => {
         if (!cancelled) {
-          setError("Could not load integrations.");
+          setError("loadFailed");
           setLoading(false);
         }
       });
@@ -199,16 +202,16 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
   return (
     <div className="space-y-6 p-4 sm:p-6">
       <div>
-        <h1 className="text-2xl font-semibold">MCP integrations</h1>
+        <h1 className="text-2xl font-semibold">{t("title")}</h1>
       </div>
       {loading && (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading integrations…
+          {t("loading")}
         </p>
       )}
       {error && (
         <div role="alert" className="alert alert-error">
-          <span>{error}</span>
+          <span>{t(error)}</span>
           <button
             type="button"
             className="link link-primary text-sm"
@@ -218,7 +221,7 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
               setRefresh((value) => value + 1);
             }}
           >
-            Retry
+            {t("retry")}
           </button>
         </div>
       )}
@@ -238,7 +241,7 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
             onRefresh={refreshIntegration}
           />
         ) : (
-          <p className="text-sm text-muted-foreground">No verified integrations are currently available.</p>
+          <p className="text-sm text-muted-foreground">{t("none")}</p>
         ))}
     </div>
   );

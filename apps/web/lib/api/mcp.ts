@@ -78,22 +78,22 @@ export function mcpError(error: unknown): string {
     if (error.status === 502) {
       switch (error.errorCode) {
         case "mcp-native-rejected":
-          return "Native MCP authentication or access was rejected. Check the connection and account status in Studio; contact an administrator if it continues.";
+          return "rejected";
         case "mcp-native-configuration-error":
-          return "Native MCP configuration could not be verified. Contact an administrator.";
+          return "configError";
         case "mcp-native-unavailable":
-          return "Native MCP service is temporarily unavailable. Try again later.";
+          return "serviceUnavailable";
         case "mcp-native-check-failed":
-          return "Native MCP connection could not be verified. Check the connection and account status in Studio.";
+          return "checkError";
       }
     }
     if (error.status === 429)
-      return `Too many checks. Try again in ${String(error.retryAfter ?? 60)} seconds.`;
+      return "rate";
     if (error.status === 401 || error.status === 403)
-      return "Access denied. Sign in again or check your permissions.";
-    if (error.status === 404) return "This MCP feature is not available.";
+      return "denied";
+    if (error.status === 404) return "notAvailable";
   }
-  return "Check unavailable. Try again; your saved connection has not been removed.";
+  return "checkUnavailable";
 }
 
 export function connectMcp(id: string): Promise<McpConnectResponse> {

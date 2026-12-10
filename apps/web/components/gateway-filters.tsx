@@ -1,38 +1,40 @@
+import { useTranslations } from "next-intl";
 import type { GatewayFilters } from "@/lib/api/gateway-metadata";
-import { billingLabels } from "@/lib/api/gateway-metadata";
 
-const selectors = [
-  ["credential_kind", "Platform key kind", { personal: "Personal API key", managed: "Managed API key" }],
-  ["billing_classification", "Billing", billingLabels],
-  ["provider_credential_source", "Provider credential", { global: "Global credential", override: "Override credential", none: "No provider credential" }],
-  ["entry_mode", "Entry mode", { api: "API", forward_proxy: "Forward proxy" }],
-  ["destination_kind", "Destination kind", { model: "Model", mcp: "MCP", application: "Application" }],
-] as const;
-
-const identifiers = [
-  ["app_id", "Originating OIDC app ID"], ["credential_id", "Platform key ID"],
-  ["destination_id", "Destination ID"], ["provider_id", "Provider ID"], ["binding_id", "Binding ID"],
-  ["protocol_profile", "Protocol profile"], ["operation_id", "Operation ID"], ["policy_revision", "Policy revision"],
-  ["requested_model", "Requested model"], ["resolved_model", "Resolved model"], ["request_id", "Request ID"],
-] as const;
 
 export function GatewayClassificationFilters({ value, onChange }: {
   value: GatewayFilters; onChange: (value: GatewayFilters) => void;
 }) {
+  const t = useTranslations("gatewayFilters");
+  const selectors = [
+    ["credential_kind", t("platform"), { personal: t("personal"), managed: t("managed") }],
+    ["billing_classification", t("billing"), {global_api: t("global_api"), override_api: t("override_api"), subscription: t("subscription"), unknown: t("unknown")}],
+    ["provider_credential_source", t("provider"), { global: t("global"), override: t("override"), none: t("none") }],
+    ["entry_mode", t("entry"), { api: t("api"), forward_proxy: t("forward") }],
+    ["destination_kind", t("kind"), { model: t("model"), mcp: t("mcp"), application: t("app") }],
+  ] as const;
+
+  const identifiers = [
+    ["app_id", t("oidc")], ["credential_id", t("key")],
+    ["destination_id", t("destination")], ["provider_id", t("providerId")], ["binding_id", t("binding")],
+    ["protocol_profile", t("protocol")], ["operation_id", t("operation")], ["policy_revision", t("policy")],
+    ["requested_model", t("requested")], ["resolved_model", t("resolved")], ["request_id", t("request")],
+  ] as const;
+
   return <fieldset className="min-w-0 space-y-3">
-    <legend className="mb-2 text-sm font-medium">Gateway classification</legend>
+    <legend className="mb-2 text-sm font-medium">{t("gateway")}</legend>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {selectors.map(([key, label, options]) => <label key={key} className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
         {label}
         <select aria-label={label} className="select select-bordered w-full bg-base-100 text-sm" value={value[key] ?? ""}
           onChange={(event) => { onChange({ ...value, [key]: event.target.value }); }}>
-          <option value="">All</option>
+          <option value="">{t("all")}</option>
           {Object.entries(options).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
       </label>)}
     </div>
     <details>
-      <summary className="cursor-pointer text-xs text-muted-foreground">Exact identifiers</summary>
+      <summary className="cursor-pointer text-xs text-muted-foreground">{t("exact")}</summary>
       <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {identifiers.map(([key, label]) => <label key={key} className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
           {label}
@@ -41,6 +43,6 @@ export function GatewayClassificationFilters({ value, onChange }: {
         </label>)}
       </div>
     </details>
-    <p className="text-xs text-muted-foreground">Exact matches use recorded metadata. Older records without a selected field are excluded. Override credentials do not prove who pays or subscription billing.</p>
+    <p className="text-xs text-muted-foreground">{t("help")}</p>
   </fieldset>;
 }
