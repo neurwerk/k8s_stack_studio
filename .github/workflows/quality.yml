@@ -98,6 +98,10 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Build the release Web image
+        if: github.event_name == 'pull_request'
+        run: docker build --file apps/web/Dockerfile .
+
   required_ci:
     name: Required CI
     needs: [api, web]
