@@ -95,6 +95,10 @@ MIGRATIONS = (
     CREATE UNIQUE INDEX mcp_one_active_operation ON mcp_operations(integration_id)
         WHERE state IN ('queued', 'applying');
     CREATE INDEX mcp_operation_history ON mcp_operations(integration_id, started_at DESC);""",
+    """CREATE TABLE studio_profile_preferences (
+        principal_id text PRIMARY KEY,
+        language text NOT NULL CHECK (language IN ('en', 'nl', 'de'))
+    );""",
 )
 
 
@@ -121,19 +125,26 @@ async def migrate(dsn: str) -> None:
         await conn.close()
 
 
-async def schema_ready(dsn: str) -> bool:
-    """Check the committed migration marker once when fetching the browser session."""
+async def session_preferences(dsn: str, principal_id: str) -> tuple[bool, str | None]:
+    """Fetch schema availability and the caller's language in one round trip."""
     if not dsn:
-        return False
+        return False, None
     try:
-        conn = await asyncpg.connect(dsn, timeout=2)
+        conn = await asyncpg.connect(dsn, timeout=2, command_timeout=2)
         try:
-            version = await conn.fetchval("SELECT max(version) FROM notice_schema_version")
-            return version == len(MIGRATIONS)
+            row = await conn.fetchrow(
+                "SELECT (SELECT max(version) FROM notice_schema_version) AS version, "
+                "(SELECT language FROM studio_profile_preferences WHERE principal_id = $1) "
+                "AS language",
+                principal_id,
+            )
+            if row and row["version"] == len(MIGRATIONS):
+                return True, row["language"]
         finally:
             await conn.close()
     except (asyncpg.PostgresError, OSError, TimeoutError, ValueError):
-        return False
+        return False, None
+    return False, None
 
 
 async def read(dsn: str, principal_id: str, credential_id: str | None = None) -> dict[str, bool]:

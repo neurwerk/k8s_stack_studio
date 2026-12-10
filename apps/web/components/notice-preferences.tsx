@@ -1,26 +1,27 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   getNoticeOverrides, getNoticePreferences, saveNoticeOverrides, saveNoticePreferences,
 } from "@/lib/api/notice-preferences";
 import type { NoticeOverrides, NoticePreferences } from "@/lib/api/notice-preferences";
 
-const fields: { name: keyof NoticePreferences; label: string }[] = [
-  { name: "show_no_pii", label: "No sensitive data found" },
-  { name: "show_pass", label: "Sensitive data passed by policy" },
-  { name: "show_changes", label: "Sensitive data changed" },
-  { name: "show_reroutes", label: "Request rerouted" },
-  { name: "show_timing", label: "Analysis timing" },
-  { name: "show_no_faces", label: "No faces found" },
-  { name: "show_detected_faces", label: "Faces detected" },
-  { name: "show_unscanned_faces", label: "Faces not scanned" },
-];
+const fields = [
+  "show_no_pii",
+  "show_pass",
+  "show_changes",
+  "show_reroutes",
+  "show_timing",
+  "show_no_faces",
+  "show_detected_faces",
+  "show_unscanned_faces",
+] as const;
 
 export function inheritedNoticeOverrides(): NoticeOverrides {
   return {
     notices_enabled: null,
-    ...Object.fromEntries(fields.map(({ name }) => [name, null])),
+    ...Object.fromEntries(fields.map((name) => [name, null])),
   } as NoticeOverrides;
 }
 
@@ -30,12 +31,13 @@ export function NoticeControls({ values, profile, isKey, onChange }: {
   isKey: boolean;
   onChange: (next: NoticePreferences | NoticeOverrides) => void;
 }) {
+  const t = useTranslations("notices");
   const masterEnabled = values.notices_enabled ?? profile?.notices_enabled ?? true;
 
   function switchAll(enabled: boolean) {
     onChange({
       ...values,
-      ...Object.fromEntries(fields.map(({ name }) => [name, enabled])),
+      ...Object.fromEntries(fields.map((name) => [name, enabled])),
       notices_enabled: enabled,
     });
   }
@@ -48,41 +50,42 @@ export function NoticeControls({ values, profile, isKey, onChange }: {
   return <div className="mt-4 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/20 bg-accent/50 p-3">
       <div>
-        <p className="text-sm font-semibold">Extra notices</p>
-        <p className="text-xs text-muted-foreground">All categories</p>
+        <p className="text-sm font-semibold">{t("extra")}</p>
+        <p className="text-xs text-muted-foreground">{t("all")}</p>
       </div>
       <div className="flex items-center gap-3">
         {isKey && values.notices_enabled === null && (
-          <span className="text-xs text-muted-foreground">Inherits profile</span>
+          <span className="text-xs text-muted-foreground">{t("inherits")}</span>
         )}
-        <span className="text-xs font-medium">{masterEnabled ? "On" : "Off"}</span>
+        <span className="text-xs font-medium">{masterEnabled ? t("on") : t("off")}</span>
         <input type="checkbox" className="toggle toggle-primary toggle-sm"
-          aria-label="Extra notices (master)" checked={masterEnabled}
+          aria-label={t("master")} checked={masterEnabled}
           onChange={(event) => { switchAll(event.target.checked); }} />
       </div>
     </div>
     {isKey && <button type="button" className="btn btn-ghost btn-xs" onClick={() => { resetOverrides(); }}>
-      Use profile settings for this key
+      {t("useProfile")}
     </button>}
     <div className="ml-4 border-l-2 border-border pl-4 sm:ml-6 sm:pl-6">
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notice categories</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("categories")}</p>
       <div className="grid gap-x-6 sm:grid-cols-2">
-        {fields.map(({ name, label }) => {
+        {fields.map((name) => {
+          const label = t(name);
           const enabled = masterEnabled && (values[name] ?? profile?.[name] ?? true);
           return (
             <div key={name} className="flex items-center justify-between gap-3 border-b border-border/70 py-2">
               <div className="min-w-0">
                 <p className="text-sm">{label}</p>
                 {isKey && values[name] === null && (
-                  <p className="text-xs text-muted-foreground">Inherits profile</p>
+                  <p className="text-xs text-muted-foreground">{t("inherits")}</p>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {isKey && values[name] !== null && (
                   <button type="button" className="btn btn-ghost btn-xs" disabled={!masterEnabled}
-                    onClick={() => { resetOverrides(name); }}>Inherit</button>
+                    onClick={() => { resetOverrides(name); }}>{t("inherit")}</button>
                 )}
-                <span className="text-xs font-medium">{enabled ? "On" : "Off"}</span>
+                <span className="text-xs font-medium">{enabled ? t("on") : t("off")}</span>
                 <input type="checkbox" className="toggle toggle-primary toggle-sm"
                   aria-label={label} checked={enabled} disabled={!masterEnabled}
                   onChange={(event) => { onChange({ ...values, [name]: event.target.checked }); }} />
@@ -96,11 +99,12 @@ export function NoticeControls({ values, profile, isKey, onChange }: {
 }
 
 export function NoticeSettings({ keyId, asPage = false }: { keyId?: string; asPage?: boolean }) {
+  const t = useTranslations("notices");
   const [values, setValues] = useState<NoticePreferences | NoticeOverrides | null>(null);
   const [profile, setProfile] = useState<NoticePreferences | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<"loadFailed" | "saveFailed" | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -112,7 +116,7 @@ export function NoticeSettings({ keyId, asPage = false }: { keyId?: string; asPa
       })
       : getNoticePreferences();
     void load.then((result) => { if (active) setValues(result); })
-      .catch(() => { if (active) setError("Unable to load notice settings."); })
+      .catch(() => { if (active) setError("loadFailed"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [keyId]);
@@ -127,7 +131,7 @@ export function NoticeSettings({ keyId, asPage = false }: { keyId?: string; asPa
       else await saveNoticePreferences(values as NoticePreferences);
       setSaved(true);
     } catch {
-      setError("Unable to save notice settings. Please try again.");
+      setError("saveFailed");
     } finally {
       setSaving(false);
     }
@@ -135,23 +139,23 @@ export function NoticeSettings({ keyId, asPage = false }: { keyId?: string; asPa
 
   return (
     <section className="card mt-6 border border-border bg-card p-6">
-      {asPage ? <h1 className="text-2xl font-semibold">Notice display</h1>
-        : <h2 className="text-lg font-semibold">{keyId ? "Neurwerk access key notices" : "Notice display"}</h2>}
+      {asPage ? <h1 className="text-2xl font-semibold">{t("title")}</h1>
+        : <h2 className="text-lg font-semibold">{keyId ? t("keyNotices") : t("title")}</h2>}
       <p className="mt-1 text-sm text-muted-foreground">
         {keyId
-          ? "Override your profile's informational notices for this key; turning them off does not hide API errors or disable PII scanning."
-          : "Choose which informational notices you see; turning them off does not hide API errors or disable PII scanning."}
+          ? t("keyIntro")
+          : t("intro")}
       </p>
-      {loading && <p role="status" className="mt-3">Loading notice settings…</p>}
-      {error && <p role="alert" className="mt-3 text-error">{error}</p>}
+      {loading && <p role="status" className="mt-3">{t("loading")}</p>}
+      {error && <p role="alert" className="mt-3 text-error">{t(error)}</p>}
       {values && <NoticeControls values={values} profile={profile} isKey={Boolean(keyId)}
         onChange={(next) => { setValues(next); setSaved(false); }} />}
       {values && <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
         {saved && <span role="status" className="text-sm text-muted-foreground">
-          Saved. Changes may take up to 5 minutes to take effect.
+          {t("saved")}
         </span>}
         <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => { void save(); }}>
-          {saving ? "Saving…" : "Save notices"}
+          {saving ? t("saving") : t("save")}
         </button>
       </div>}
     </section>

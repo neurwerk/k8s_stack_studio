@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import os
+from uuid import uuid4
+
+import asyncpg
 import pytest
 
+from k8s_stack_studio import notice_store
 from k8s_stack_studio.config.settings import Settings
 
 
@@ -25,3 +30,20 @@ def settings() -> Settings:
         pii_engine_client_cert="/tmp/client.crt",
         pii_engine_client_key="/tmp/client.key",
     )
+
+
+@pytest.fixture
+async def database():
+    dsn = os.environ.get("MCP_SETUP_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Set MCP_SETUP_TEST_DATABASE_URL to an isolated local PostgreSQL database")
+    schema = "mcp_test_" + uuid4().hex
+    conn = await asyncpg.connect(dsn)
+    await conn.execute(f'CREATE SCHEMA "{schema}"')
+    isolated = dsn + ("&" if "?" in dsn else "?") + "search_path=" + schema
+    try:
+        await notice_store.migrate(isolated)
+        yield isolated
+    finally:
+        await conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+        await conn.close()

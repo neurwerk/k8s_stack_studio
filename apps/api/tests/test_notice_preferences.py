@@ -232,14 +232,16 @@ def test_notice_dsn_escapes_secret_parts():
 
 @pytest.mark.asyncio
 async def test_schema_capability_requires_committed_migration(monkeypatch):
-    assert not await notice_store.schema_ready("")
+    assert await notice_store.session_preferences("", "self") == (False, None)
     connection = MagicMock()
-    connection.fetchval = AsyncMock(side_effect=[None, len(notice_store.MIGRATIONS)])
+    connection.fetchrow = AsyncMock(
+        side_effect=[None, {"version": len(notice_store.MIGRATIONS), "language": "de"}]
+    )
     connection.close = AsyncMock()
     connect = AsyncMock(return_value=connection)
     monkeypatch.setattr(notice_store.asyncpg, "connect", connect)
-    assert not await notice_store.schema_ready("postgresql://unused")
-    assert await notice_store.schema_ready("postgresql://unused")
+    assert await notice_store.session_preferences("postgresql://unused", "self") == (False, None)
+    assert await notice_store.session_preferences("postgresql://unused", "self") == (True, "de")
     assert connect.await_count == 2
     assert connection.close.await_count == 2
 

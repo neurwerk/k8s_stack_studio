@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useAuth } from "react-oidc-context";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -43,6 +44,7 @@ function getReturnTo(state: unknown): string {
 
 /** OIDC callback page — react-oidc-context handles the redirect automatically. */
 export default function AuthCallback() {
+  const t = useTranslations("auth");
   const auth = useAuth();
   const router = useRouter();
 
@@ -55,14 +57,14 @@ export default function AuthCallback() {
   if (auth.error) {
     return (
       <div className="flex h-full items-center justify-center">
-        <div className="alert alert-error max-w-md" role="alert">Sign-in failed: {auth.error.message}</div>
+        <div className="alert alert-error max-w-md" role="alert">{t("signInFailed", { message: auth.error.message })}</div>
       </div>
     );
   }
 
   return (
     <div className="flex h-full items-center justify-center">
-      <div className="flex items-center gap-3 text-muted-foreground"><span className="loading loading-spinner loading-sm" />Completing sign-in…</div>
+      <div className="flex items-center gap-3 text-muted-foreground"><span className="loading loading-spinner loading-sm" />{t("callback")}</div>
     </div>
   );
 }

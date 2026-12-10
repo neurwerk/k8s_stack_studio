@@ -1,7 +1,9 @@
+import type { Language } from "@/lib/language";
 import { apiGet } from "./client";
 
 export interface VerifiedSession {
   subject: string;
+  language?: Language | null;
   realm_roles: string[];
   agentgateway_roles: string[];
   notice_preferences_available: boolean;

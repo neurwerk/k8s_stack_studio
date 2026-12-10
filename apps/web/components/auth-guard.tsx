@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
+import { LanguageProvider } from "./language-provider";
+import type { Language } from "@/lib/language";
 import { useAuth } from "react-oidc-context";
 import { ApiRequestError } from "@/lib/api/client";
 import { fetchSession } from "@/lib/api/session";
@@ -8,6 +11,7 @@ import type { VerifiedSession } from "@/lib/api/session";
 import { VerifiedSessionProvider } from "@/lib/auth/session-context";
 
 interface AuthGuardProps {
+  browserDefault: Language;
   children: React.ReactNode;
 }
 
@@ -17,7 +21,7 @@ type SessionState =
   | { accessToken: string; status: "error" };
 
 /** Admits only verified OIDC users with the Studio application role. */
-export function AuthGuard({ children }: AuthGuardProps) {
+export function AuthGuard({ children, browserDefault }: AuthGuardProps) {
   const {
     activeNavigator,
     error,
@@ -67,34 +71,46 @@ export function AuthGuard({ children }: AuthGuardProps) {
     };
   }, [accessToken, isAuthenticated, removeUser]);
 
-  if (isLoading || (isAuthenticated && !currentSessionState)) {
+  const admitted = isAuthenticated && !error && !isLoading && currentSessionState?.status === "admitted"
+    ? currentSessionState.session : null;
+  return (
+    <LanguageProvider key={admitted?.subject ?? ""} initial={admitted?.language} browserDefault={browserDefault}>
+      {admitted ? <VerifiedSessionProvider session={admitted}>{children}</VerifiedSessionProvider> :
+        <AuthStatus loading={isLoading || (isAuthenticated && !currentSessionState)}
+          error={Boolean(error) || currentSessionState?.status === "error"}
+          denied={isAuthenticated && currentSessionState?.status === "denied"}
+          isSigningOut={activeNavigator === "signoutRedirect"} signout={() => { void signoutRedirect(); }} />}
+    </LanguageProvider>
+  );
+}
+
+function AuthStatus({ loading, error, denied, isSigningOut, signout }: {
+  loading: boolean; error: boolean; denied: boolean; isSigningOut: boolean; signout: () => void;
+}) {
+  const t = useTranslations("auth");
+  if (loading) {
     return (
       <div className="flex h-full items-center justify-center" role="status" aria-live="polite">
-        <div className="flex items-center gap-3 text-muted-foreground"><span className="loading loading-spinner loading-sm" />Loading…</div>
+        <div className="flex items-center gap-3 text-muted-foreground"><span className="loading loading-spinner loading-sm" />{t("loading")}</div>
       </div>
     );
   }
 
-  if (error || currentSessionState?.status === "error") {
+  if (error) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
         <div
           className="card max-w-md border border-border bg-card p-6 text-center text-sm"
           role="alert"
         >
-          <p className="font-semibold text-destructive">Authentication unavailable</p>
-          <p className="mt-1 text-muted-foreground">Please try signing in again.</p>
+          <p className="font-semibold text-destructive">{t("unavailable")}</p>
+          <p className="mt-1 text-muted-foreground">{t("retry")}</p>
         </div>
       </div>
     );
   }
 
-  if (!isAuthenticated) {
-    return null;
-  }
-
-  if (currentSessionState?.status === "denied") {
-    const isSigningOut = activeNavigator === "signoutRedirect";
+  if (denied) {
 
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
@@ -102,31 +118,24 @@ export function AuthGuard({ children }: AuthGuardProps) {
           className="card max-w-md border border-border bg-card p-6 text-center text-sm"
           role="alert"
         >
-          <h1 className="font-semibold text-destructive">Access denied</h1>
+          <h1 className="font-semibold text-destructive">{t("denied")}</h1>
           <p className="mt-1 text-muted-foreground">
-            Your account is authenticated but is not allowed to use neurwerk studio. Contact an administrator
-            to request the studio-user role.
+            {t("denial")}
           </p>
           <button
             type="button"
             onClick={() => {
-              void signoutRedirect();
+              signout();
             }}
             disabled={isSigningOut}
             className="btn btn-outline mt-4"
           >
-            {isSigningOut ? "Logging out…" : "Log out and use another account"}
+            {isSigningOut ? t("loggingOut") : t("switch")}
           </button>
         </div>
       </div>
     );
   }
 
-  if (currentSessionState?.status !== "admitted") return null;
-
-  return (
-    <VerifiedSessionProvider session={currentSessionState.session}>
-      {children}
-    </VerifiedSessionProvider>
-  );
+  return null;
 }

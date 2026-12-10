@@ -20,6 +20,7 @@ import {
   User,
   Users,
 } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { useAuth } from "react-oidc-context";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -41,6 +42,7 @@ interface NavItemsProps {
 }
 
 function NavItems({ collapsed, onExpand }: NavItemsProps) {
+  const t = useTranslations("nav");
   const pathname = usePathname();
   const auth = useAuth();
   const isAdmin = useIsKeycloakAdmin();
@@ -74,10 +76,10 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
   return (
     <>
       {/* Main navigation */}
-      <nav aria-label="Main" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+      <nav aria-label={t("main")} className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
         <Link
           href="/usage"
-          aria-label="Usage"
+          aria-label={t("usage")}
           aria-current={pathname === "/usage" ? "page" : undefined}
           className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
             pathname === "/usage"
@@ -86,12 +88,12 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
           }`}
         >
           <BarChart3 className="h-5 w-5 shrink-0" />
-          {!collapsed && <span className="hidden sm:inline">Usage</span>}
+          {!collapsed && <span className="hidden sm:inline">{t("usage")}</span>}
         </Link>
         {llmLogsAvailable && (
           <Link
             href="/llm-activity"
-            aria-label="LLM & MCP logs"
+            aria-label={t("logsMcp")}
             aria-current={pathname === "/llm-activity" ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
               pathname === "/llm-activity"
@@ -100,11 +102,11 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
             }`}
           >
             <ScrollText className="h-5 w-5 shrink-0" />
-            {!collapsed && <span className="hidden sm:inline">LLM &amp; MCP logs</span>}
+            {!collapsed && <span className="hidden sm:inline">{t("logsMcp")}</span>}
           </Link>
         )}
         {certificateAvailable && (
-          <Link href="/forward-proxy" aria-label="Forward-Proxy"
+          <Link href="/forward-proxy" aria-label={t("proxy")}
             aria-current={pathname === "/forward-proxy" ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
               pathname === "/forward-proxy"
@@ -112,13 +114,13 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
                 : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
             }`}>
             <ShieldCheck className="h-5 w-5 shrink-0" />
-            {!collapsed && <span className="hidden sm:inline">Forward-Proxy</span>}
+            {!collapsed && <span className="hidden sm:inline">{t("proxy")}</span>}
           </Link>
         )}
         {session.downloads_available && (
           <Link
             href="/downloads"
-            aria-label="Downloads"
+            aria-label={t("downloads")}
             aria-current={pathname === "/downloads" ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
               pathname === "/downloads"
@@ -127,15 +129,15 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
             }`}
           >
             <Download className="h-5 w-5 shrink-0" aria-hidden="true" />
-            {!collapsed && <span className="hidden sm:inline">Downloads</span>}
+            {!collapsed && <span className="hidden sm:inline">{t("downloads")}</span>}
           </Link>
         )}
-        <div role="separator" aria-label="Documentation" className="mx-3 my-3 flex items-center gap-2">
+        <div role="separator" aria-label={t("documentation")} className="mx-3 my-3 flex items-center gap-2">
           <span className="h-px flex-1 bg-sidebar-border" aria-hidden />
-          {!collapsed && <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50 sm:inline">Documentation</span>}
+          {!collapsed && <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50 sm:inline">{t("documentation")}</span>}
           {!collapsed && <span className="hidden h-px flex-1 bg-sidebar-border sm:block" aria-hidden />}
         </div>
-        <button type="button" aria-label="Developers" aria-expanded={developersOpen}
+        <button type="button" aria-label={t("developers")} aria-expanded={developersOpen}
           aria-controls="sidebar-developers"
           onClick={() => {
             if (collapsed) {
@@ -151,11 +153,11 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
               : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
           }`}>
           <Code2 className="h-5 w-5 shrink-0" />
-          {!collapsed && <span className="hidden flex-1 text-left sm:inline">Developers</span>}
+          {!collapsed && <span className="hidden flex-1 text-left sm:inline">{t("developers")}</span>}
           {!collapsed && (developersOpen ? <ChevronDown className="hidden h-4 w-4 sm:block" /> : <ChevronRight className="hidden h-4 w-4 sm:block" />)}
         </button>
         <div id="sidebar-developers" hidden={!developersOpen} className={collapsed ? "" : "sm:pl-5"}>
-          <Link href="/documentation/developers/endpoints" aria-label="Endpoints"
+          <Link href="/documentation/developers/endpoints" aria-label={t("endpoints")}
             aria-current={pathname === "/documentation/developers/endpoints" ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
               pathname === "/documentation/developers/endpoints"
@@ -163,20 +165,20 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
                 : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
             }`}>
             <Network className="h-5 w-5 shrink-0" />
-            {!collapsed && <span className="hidden sm:inline">Endpoints</span>}
+            {!collapsed && <span className="hidden sm:inline">{t("endpoints")}</span>}
           </Link>
         </div>
         {(isAdmin || isOpensearchAdmin || isMcpAdmin) && (
-          <div role="separator" aria-label="Admin" className="mx-3 my-3 flex items-center gap-2">
+          <div role="separator" aria-label={t("admin")} className="mx-3 my-3 flex items-center gap-2">
             <span className="h-px flex-1 bg-sidebar-border" aria-hidden />
-            {!collapsed && <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50 sm:inline">Admin</span>}
+            {!collapsed && <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50 sm:inline">{t("admin")}</span>}
             {!collapsed && <span className="hidden h-px flex-1 bg-sidebar-border sm:block" aria-hidden />}
           </div>
         )}
         {isAdmin && (
           <Link
             href="/users"
-            aria-label="Users"
+            aria-label={t("users")}
             aria-current={pathname === "/users" ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
               pathname === "/users"
@@ -185,13 +187,13 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
             }`}
           >
             <Users className="h-5 w-5 shrink-0" />
-            {!collapsed && <span className="hidden sm:inline">Users</span>}
+            {!collapsed && <span className="hidden sm:inline">{t("users")}</span>}
           </Link>
         )}
         {isOpensearchAdmin && (
           <Link
             href="/logs"
-            aria-label="Logs"
+            aria-label={t("logs")}
             aria-current={pathname === "/logs" ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
               pathname === "/logs"
@@ -200,11 +202,11 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
             }`}
           >
             <FileSearch className="h-5 w-5 shrink-0" />
-            {!collapsed && <span className="hidden sm:inline">Logs</span>}
+            {!collapsed && <span className="hidden sm:inline">{t("logs")}</span>}
           </Link>
         )}
         {isMcpAdmin && (
-            <Link href="/admin/mcp" aria-label="MCP Setup"
+            <Link href="/admin/mcp" aria-label={t("setup")}
               aria-current={pathname === "/admin/mcp" ? "page" : undefined}
               className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
                 pathname === "/admin/mcp"
@@ -212,7 +214,7 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
                   : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
               }`}>
               <Settings className="h-5 w-5 shrink-0" />
-              {!collapsed && <span className="hidden sm:inline">MCP Setup</span>}
+              {!collapsed && <span className="hidden sm:inline">{t("setup")}</span>}
             </Link>
           )}
       </nav>
@@ -221,13 +223,13 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
       <div className="border-t border-sidebar-border p-2">
         {!collapsed && (
           <p className="hidden px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/50 sm:block">
-            Settings
+            {t("settings")}
           </p>
         )}
         {currentUserId && (
           <Link
             href={`/users/${currentUserId}`}
-            aria-label="Profile"
+            aria-label={t("profile")}
             aria-current={pathname === `/users/${currentUserId}` ? "page" : undefined}
             className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
               pathname === `/users/${currentUserId}`
@@ -236,7 +238,7 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
             }`}
           >
             <User className="h-5 w-5 shrink-0" />
-            {!collapsed && <span className="hidden sm:inline">Profile</span>}
+            {!collapsed && <span className="hidden sm:inline">{t("profile")}</span>}
           </Link>
         )}
         {currentUserId && (
@@ -253,7 +255,7 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
               }}
               aria-expanded={configurationOpen}
               aria-controls="sidebar-configuration"
-              aria-label="Configuration"
+              aria-label={t("configuration")}
               className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
                 configurationActive
                   ? "text-sidebar-accent-foreground font-medium"
@@ -263,7 +265,7 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
               <Settings className="h-5 w-5 shrink-0" />
               {!collapsed && (
                 <>
-                  <span className="hidden flex-1 text-left sm:inline">Configuration</span>
+                  <span className="hidden flex-1 text-left sm:inline">{t("configuration")}</span>
                   {configurationOpen ? (
                     <ChevronDown className="hidden h-4 w-4 sm:block" />
                   ) : (
@@ -278,7 +280,7 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
               className={collapsed ? "" : "sm:pl-5"}
             >
               {session.notice_preferences_available && (
-                <Link href="/notices" aria-label="Notices"
+                <Link href="/notices" aria-label={t("notices")}
                   aria-current={pathname === "/notices" ? "page" : undefined}
                   className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
                     pathname === "/notices"
@@ -286,11 +288,11 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
                       : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
                   }`}>
                   <BellRing className="h-5 w-5 shrink-0" />
-                  {!collapsed && <span className="hidden sm:inline">Notices</span>}
+                  {!collapsed && <span className="hidden sm:inline">{t("notices")}</span>}
                 </Link>
               )}
               {session.mcp_catalog_available && (
-                <Link href="/mcp" aria-label="MCP integrations"
+                <Link href="/mcp" aria-label={t("mcp")}
                   aria-current={pathname === "/mcp" ? "page" : undefined}
                   className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
                     pathname === "/mcp"
@@ -298,10 +300,10 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
                       : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
                   }`}>
                   <Plug className="h-5 w-5 shrink-0" />
-                  {!collapsed && <span className="hidden sm:inline">MCP integrations</span>}
+                  {!collapsed && <span className="hidden sm:inline">{t("mcp")}</span>}
                 </Link>
               )}
-              <Link href="/api-keys" aria-label="Neurwerk access keys"
+              <Link href="/api-keys" aria-label={t("keys")}
                 aria-current={pathname === "/api-keys" ? "page" : undefined}
                 className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
                   pathname === "/api-keys"
@@ -309,10 +311,10 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
                     : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
                 }`}>
                 <KeyRound className="h-5 w-5 shrink-0" />
-                {!collapsed && <span className="hidden sm:inline">Neurwerk access keys</span>}
+                {!collapsed && <span className="hidden sm:inline">{t("keys")}</span>}
               </Link>
               {isPiiAdmin && (
-                <Link href="/policy-engine" aria-label="PII Policy"
+                <Link href="/policy-engine" aria-label={t("pii")}
                   aria-current={pathname === "/policy-engine" ? "page" : undefined}
                   className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
                     pathname === "/policy-engine"
@@ -320,7 +322,7 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
                       : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
                   }`}>
                   <Shield className="h-5 w-5 shrink-0" />
-                  {!collapsed && <span className="hidden sm:inline">PII Policy</span>}
+                  {!collapsed && <span className="hidden sm:inline">{t("pii")}</span>}
                 </Link>
               )}
             </div>
@@ -330,10 +332,10 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
           type="button"
           onClick={() => auth.signoutRedirect()}
           className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-          aria-label="Logout"
+          aria-label={t("logout")}
         >
           <LogOut className="h-5 w-5 shrink-0" />
-          {!collapsed && <span className="hidden sm:inline">Logout</span>}
+          {!collapsed && <span className="hidden sm:inline">{t("logout")}</span>}
         </button>
       </div>
     </>
@@ -378,11 +380,12 @@ function VersionFooter({ collapsed }: { collapsed: boolean }) {
 }
 
 export function Sidebar() {
+  const t = useTranslations("nav");
   const [collapsed, setCollapsed] = useState(false);
 
   return (
     <aside
-      aria-label="Studio navigation"
+      aria-label={t("navigation")}
       className={`flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 ${
         collapsed ? "w-16" : "w-16 sm:w-60"
       }`}
@@ -404,7 +407,7 @@ export function Sidebar() {
             setCollapsed(!collapsed);
           }}
           className="ml-auto rounded-md p-1.5 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label={collapsed ? t("expand") : t("collapse")}
         >
           {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
         </button>

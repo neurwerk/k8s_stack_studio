@@ -23,6 +23,7 @@
   "dependencies": {
     "lucide-react": "^0.507.0",
     "next": "^16.0.0",
+    "next-intl": "^4",
     "oidc-client-ts": "^3.5.0",
     "rapidoc": "11.0.1",
     "react": "^19.1.0",
