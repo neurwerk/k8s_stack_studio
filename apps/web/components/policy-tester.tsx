@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useTranslations } from "next-intl";
 import { AlertTriangle, CheckCircle2, Clock, Code2, Shield, XCircle } from "lucide-react";
 
 import type {
@@ -221,6 +222,7 @@ function groupedLeafVisualizations(
   request: SupportedRequest,
   findings: (LogicalDetection | EffectiveRegion)[],
   kind: "logical" | "effective",
+  label: (path: string) => string,
 ) {
   const groups = new Map<string, typeof findings>();
   for (const finding of findings) {
@@ -248,7 +250,7 @@ function groupedLeafVisualizations(
         {segmentedText(
           value,
           spans,
-          `${kind === "logical" ? "Original findings" : "Effective regions"} at ${path}`,
+          label(path),
         )}
       </div>
     );
@@ -290,15 +292,16 @@ export function StepArrow({
 }
 
 function ValidationIssues({ result }: { result: Extract<EvaluateResponse, { valid: false }> }) {
+  const t = useTranslations("evaluation");
   return (
      <section className="alert alert-warning block p-4" role="status">
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
         <div>
-          <h2 className="text-sm font-medium">Policy candidate is invalid</h2>
+          <h2 className="text-sm font-medium">{t("invalid")}</h2>
           <p className="mt-1 text-[11px] text-muted-foreground">
-            Fix these bounded validation issues and evaluate again.
-            {result.issues_truncated ? " Additional issues were truncated." : ""}
+            {t("fix")}
+            {result.issues_truncated ? t("truncatedIssues") : ""}
           </p>
         </div>
       </div>
@@ -319,50 +322,51 @@ function ValidationIssues({ result }: { result: Extract<EvaluateResponse, { vali
 }
 
 function AnalysisSummary({ result }: { result: ValidEvaluateResponse }) {
+  const t = useTranslations("evaluation");
   const sourceLabel =
     result.analysis.source === "cached_decision"
-      ? "cached policy decision"
+      ? t("cached")
       : result.analysis.scan_performed
-        ? "current request"
-        : "pre-analysis policy decision";
+        ? t("current")
+        : t("pre");
   const analysisFooter = result.analysis.scan_performed
     ? result.analysis.cached_decision_applied
-      ? "Current request analyzed; cached policy state selected the effective route"
-      : "Current request analyzed by the shared policy core"
+      ? t("analyzedCached")
+      : t("analyzed")
     : result.analysis.source === "cached_decision"
-      ? "Current-request scan skipped; cached policy decision used"
-      : "Current-request scan skipped; pre-analysis policy decision used";
+      ? t("skippedCached")
+      : t("skippedPre");
 
   return (
     <section className="card border border-border bg-card p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Shield className="h-4 w-4 text-muted-foreground" />
-        <h2 className="text-sm font-medium">PII Engine evaluation</h2>
+        <h2 className="text-sm font-medium">{t("title")}</h2>
         <DecisionBadge decision={result.decision} />
         <span className="text-[10px] text-muted-foreground">
-          policy {result.analysis.policy_version}
+          {t("version", { version: result.analysis.policy_version })}
         </span>
       </div>
       <dl className="mt-3 grid gap-x-5 gap-y-2 text-[11px] sm:grid-cols-2 lg:grid-cols-4">
-        <div>Entities: <b>{result.entities.length ? result.entities.join(", ") : "none"}</b></div>
-        <div>Occurrences: <b>{Object.values(result.entity_counts).reduce((sum, count) => sum + count, 0)}</b></div>
-        <div>Text leaves: <b>{result.analysis.text_leaf_count}</b></div>
-        <div>Overlaps: <b>{result.analysis.overlap_count}</b></div>
-        <div>Route: <b>{result.route_class === "local" ? "Self-hosted (route class: local)" : result.route_class ?? "default"}</b></div>
-        <div>Remote: <b>{result.remote_allowed ? "allowed" : "denied"}</b></div>
-        <div>Actions: <b>{result.applied_actions.length ? result.applied_actions.join(", ") : "none"}</b></div>
-        <div>Source: <b>{sourceLabel}</b></div>
+        <div>{t("entities")} <b>{result.entities.length ? result.entities.join(", ") : t("none")}</b></div>
+        <div>{t("occurrences")} <b>{Object.values(result.entity_counts).reduce((sum, count) => sum + count, 0)}</b></div>
+        <div>{t("leaves")} <b>{result.analysis.text_leaf_count}</b></div>
+        <div>{t("overlaps")} <b>{result.analysis.overlap_count}</b></div>
+        <div>{t("route")} <b>{result.route_class === "local" ? t("local") : result.route_class ?? t("default")}</b></div>
+        <div>{t("remote")} <b>{result.remote_allowed ? t("allowed") : t("denied")}</b></div>
+        <div>{t("actions")} <b>{result.applied_actions.length ? result.applied_actions.join(", ") : t("none")}</b></div>
+        <div>{t("sourceLabel")} <b>{sourceLabel}</b></div>
         <div>
-          duration_ms: <b>{result.analysis.duration_ms === null ? "not performed" : `${String(result.analysis.duration_ms)} ms`}</b>
+          duration_ms: <b>{result.analysis.duration_ms === null ? t("notRun") : `${String(result.analysis.duration_ms)} ms`}</b>
         </div>
-        <div>Overlap strategy: <b>{result.analysis.overlap_resolution}</b></div>
-        <div>Safety rule: <b>{result.safety_rule ?? "none"}</b></div>
-        <div>Diagnostics: <b>{result.diagnostics.truncated ? "truncated" : "complete"}</b></div>
+        <div>{t("strategy")} <b>{result.analysis.overlap_resolution}</b></div>
+        <div>{t("safety")} <b>{result.safety_rule ?? t("none")}</b></div>
+        <div>{t("diagnostics")} <b>{result.diagnostics.truncated ? t("truncated") : t("complete")}</b></div>
       </dl>
       {(result.notices.request.length > 0 || result.notices.response.length > 0) && (
         <div className="mt-3 grid gap-2 text-[11px] text-muted-foreground sm:grid-cols-2">
-          <p>Request notices: {result.notices.request.join(" ") || "none"}</p>
-          <p>Response notices: {result.notices.response.join(" ") || "none"}</p>
+          <p>{t("requestNotices")} {result.notices.request.join(" ") || t("none")}</p>
+          <p>{t("responseNotices")} {result.notices.response.join(" ") || t("none")}</p>
         </div>
       )}
       <div className="mt-3 flex items-center gap-2 text-[10px] text-muted-foreground">
@@ -373,25 +377,26 @@ function AnalysisSummary({ result }: { result: ValidEvaluateResponse }) {
 }
 
 function Findings({ request, result }: { request: SupportedRequest; result: ValidEvaluateResponse }) {
+  const t = useTranslations("evaluation");
   return (
     <section className="card border border-border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium">Logical detections in original text</h2>
+        <h2 className="text-sm font-medium">{t("logicalTitle")}</h2>
         <span className="text-[10px] text-muted-foreground">
-          {result.diagnostics.logical_detections.length} findings
+          {t("count", { n: result.diagnostics.logical_detections.length })}
         </span>
       </div>
       {result.diagnostics.logical_detections.length === 0 ? (
-        <p className="mt-3 text-xs text-muted-foreground">No logical PII detections.</p>
+        <p className="mt-3 text-xs text-muted-foreground">{t("noDetections")}</p>
       ) : (
         <>
           <div className="mt-3 space-y-3">
-            {groupedLeafVisualizations(request, result.diagnostics.logical_detections, "logical")}
+            {groupedLeafVisualizations(request, result.diagnostics.logical_detections, "logical", (path) => t("logicalAt", { path }))}
           </div>
           <div className="mt-4 overflow-x-auto">
-            <table aria-label="Logical detections" className="table table-xs w-full min-w-[780px] text-left">
+            <table aria-label={t("logical")} className="table table-xs w-full min-w-[780px] text-left">
               <thead className="border-b border-border text-muted-foreground">
-                <tr><th className="py-2 pr-3">Entity</th><th className="pr-3">Confidence</th><th className="pr-3">Source</th><th className="pr-3">Span / path</th><th className="pr-3">Configured</th><th>Effective</th></tr>
+                <tr><th className="py-2 pr-3">{t("entity")}</th><th className="pr-3">{t("confidence")}</th><th className="pr-3">{t("source")}</th><th className="pr-3">{t("span")}</th><th className="pr-3">{t("configured")}</th><th>{t("effective")}</th></tr>
               </thead>
               <tbody>
                 {result.diagnostics.logical_detections.map((finding, index) => (
@@ -414,20 +419,21 @@ function Findings({ request, result }: { request: SupportedRequest; result: Vali
 }
 
 function EffectiveRegions({ request, result }: { request: SupportedRequest; result: ValidEvaluateResponse }) {
+  const t = useTranslations("evaluation");
   return (
     <section className="card border border-border bg-card p-4">
-      <h2 className="text-sm font-medium">Effective overlap regions</h2>
+      <h2 className="text-sm font-medium">{t("regions")}</h2>
       {result.diagnostics.effective_regions.length === 0 ? (
-        <p className="mt-3 text-xs text-muted-foreground">No effective PII regions.</p>
+        <p className="mt-3 text-xs text-muted-foreground">{t("noRegions")}</p>
       ) : (
         <>
           <div className="mt-3 space-y-3">
-            {groupedLeafVisualizations(request, result.diagnostics.effective_regions, "effective")}
+            {groupedLeafVisualizations(request, result.diagnostics.effective_regions, "effective", (path) => t("effectiveAt", { path }))}
           </div>
           <div className="mt-4 overflow-x-auto">
-            <table aria-label="Effective regions" className="table table-xs w-full min-w-[720px] text-left">
+            <table aria-label={t("effectiveRegions")} className="table table-xs w-full min-w-[720px] text-left">
               <thead className="border-b border-border text-muted-foreground">
-                <tr><th className="py-2 pr-3">Winning entity</th><th className="pr-3">Action</th><th className="pr-3">Members</th><th className="pr-3">Span / path</th><th>Overlap</th></tr>
+                <tr><th className="py-2 pr-3">{t("winner")}</th><th className="pr-3">{t("action")}</th><th className="pr-3">{t("members")}</th><th className="pr-3">{t("span")}</th><th>{t("overlap")}</th></tr>
               </thead>
               <tbody>
                 {result.diagnostics.effective_regions.map((region, index) => (
@@ -436,7 +442,7 @@ function EffectiveRegions({ request, result }: { request: SupportedRequest; resu
                     <td className="pr-3">{region.action}</td>
                     <td className="pr-3">{region.member_entity_types.join(", ")}</td>
                     <td className="pr-3 font-mono">{region.start}:{region.end}<br /><span className="text-muted-foreground">{formatPath(region.path)}</span></td>
-                    <td>{region.overlap ? "yes" : "no"}</td>
+                    <td>{region.overlap ? t("yes") : t("no")}</td>
                   </tr>
                 ))}
               </tbody>
@@ -455,6 +461,7 @@ export function PolicyTester({
   request: SupportedRequest;
   result: EvaluateResponse | null;
 }) {
+  const t = useTranslations("evaluation");
   if (!result) return null;
   if (!result.valid) return <ValidationIssues result={result} />;
 
@@ -465,13 +472,13 @@ export function PolicyTester({
       <EffectiveRegions request={request} result={result} />
 
       <section className="card border border-border bg-card p-4">
-        <h2 className="text-sm font-medium">Aggregate transformation report</h2>
+        <h2 className="text-sm font-medium">{t("report")}</h2>
         {result.report.rows.length === 0 ? (
-          <p className="mt-3 text-xs text-muted-foreground">No entity report rows.</p>
+          <p className="mt-3 text-xs text-muted-foreground">{t("noRows")}</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
-            <table aria-label="Aggregate transformation report" className="table table-xs w-full min-w-[600px] text-left">
-              <thead className="border-b border-border text-muted-foreground"><tr><th className="py-2 pr-3">Entity</th><th className="pr-3">Action</th><th className="pr-3">Detected</th><th className="pr-3">Transformed</th><th>Unique transformed</th></tr></thead>
+            <table aria-label={t("report")} className="table table-xs w-full min-w-[600px] text-left">
+              <thead className="border-b border-border text-muted-foreground"><tr><th className="py-2 pr-3">{t("entity")}</th><th className="pr-3">{t("action")}</th><th className="pr-3">{t("detected")}</th><th className="pr-3">{t("transformed")}</th><th>{t("unique")}</th></tr></thead>
               <tbody>{result.report.rows.map((row) => <tr key={row.entity_type} className="border-b border-border/60"><td className="py-2 pr-3 font-medium">{row.entity_type}</td><td className="pr-3">{row.action}</td><td className="pr-3">{row.detected_count}</td><td className="pr-3">{row.transformed_count}</td><td>{row.unique_transformed_count}</td></tr>)}</tbody>
             </table>
           </div>
@@ -481,18 +488,18 @@ export function PolicyTester({
       <StepArrow
         passed={result.decision !== "block"}
         blocked={result.decision === "block"}
-        label={result.decision === "block" ? "Request blocked before model forwarding" : "Model-visible request generated"}
+        label={result.decision === "block" ? t("blocked") : t("generated")}
       />
 
        <section className="card border border-border bg-card p-4">
         <div className="flex items-center gap-2 text-sm font-medium">
-          <Code2 className="h-4 w-4 text-muted-foreground" /> What would be sent to the model
+          <Code2 className="h-4 w-4 text-muted-foreground" /> {t("modelVisible")}
         </div>
         {result.request ? (
           <pre className="mt-3 max-h-96 overflow-auto rounded border border-border bg-background p-3 text-[11px] font-mono whitespace-pre-wrap">{JSON.stringify(buildModelVisibleRequest(result.request), null, 2)}</pre>
         ) : (
           <div className="mt-3 flex items-center gap-2 text-[11px] text-red-500">
-            <AlertTriangle className="h-4 w-4" /> No request is forwarded for this decision.
+            <AlertTriangle className="h-4 w-4" /> {t("noForward")}
           </div>
         )}
       </section>

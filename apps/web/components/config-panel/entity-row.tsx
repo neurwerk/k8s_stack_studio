@@ -1,3 +1,4 @@
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { EntityPolicyEntry } from "@/lib/config-generator";
@@ -18,6 +19,7 @@ interface EntityRowProps {
 }
 
 export function EntityRow({ entry, onChange, onRemove, fixedName = false, defaultTarget = "local", sourceRule = false, usedNames = [] }: EntityRowProps) {
+  const t = useTranslations("policy");
   const [showPatterns, setShowPatterns] = useState(entry.patterns.length > 0);
   const source = sourceRule || isMcpSource(entry.entityType);
   const invalidName = source && (!/^MCP_TOOL_[A-Z0-9_]+$/.test(entry.entityType) || usedNames.includes(entry.entityType));
@@ -27,7 +29,7 @@ export function EntityRow({ entry, onChange, onRemove, fixedName = false, defaul
         <input
           type="text"
           value={entry.entityType}
-          aria-label={source ? "MCP source classification" : "Entity type"}
+          aria-label={source ? t("class") : t("entityType")}
           readOnly={fixedName}
           aria-invalid={invalidName}
           maxLength={64}
@@ -57,18 +59,18 @@ export function EntityRow({ entry, onChange, onRemove, fixedName = false, defaul
         >
           {(source ? MCP_SOURCE_ACTIONS : VALID_ACTIONS).map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
-        {!fixedName && <button onClick={onRemove} className="text-muted-foreground hover:text-red-500 shrink-0" title="Remove"><Trash2 className="h-3.5 w-3.5" /></button>}
+        {!fixedName && <button onClick={onRemove} className="text-muted-foreground hover:text-red-500 shrink-0" title={t("remove")}><Trash2 className="h-3.5 w-3.5" /></button>}
       </div>
-      {invalidName && <p className="text-[10px] text-error">Use a unique MCP_TOOL_ name with uppercase letters, digits or underscores (maximum 64 characters).</p>}
+      {invalidName && <p className="text-[10px] text-error">{t("uniqueSource")}</p>}
       {entry.action === "reroute" && (
-        <><ParamInput label="routeClass" value={entry.routeClass || ""} onChange={(v) => { onChange({ ...entry, routeClass: v }); }} />{source && <p className="text-[10px] text-muted-foreground">Use an exact existing approved self-hosted destination ID. Empty uses the configured default target: {defaultTarget}.</p>}</>
+        <><ParamInput label="routeClass" value={entry.routeClass || ""} onChange={(v) => { onChange({ ...entry, routeClass: v }); }} />{source && <p className="text-[10px] text-muted-foreground">{t("existing", { target: defaultTarget })}</p>}</>
       )}
       {!source && <OperatorParams entry={entry} onChange={onChange} />}
       {!source && <button
         onClick={() => { setShowPatterns(!showPatterns); }}
         className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
       >
-        <Plus className="h-3 w-3" /> {showPatterns ? "Hide" : "Add"} regex patterns ({entry.patterns.length})
+        <Plus className="h-3 w-3" /> {t(showPatterns ? "hidePatterns" : "addPatterns", { n: entry.patterns.length })}
       </button>}
       {!source && showPatterns && <PatternEditor patterns={entry.patterns} onChange={(p) => { onChange({ ...entry, patterns: p }); }} />}
     </div>

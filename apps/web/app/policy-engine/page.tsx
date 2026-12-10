@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import { Shield, Settings2, ChevronDown, MessageSquare, Play, Loader2, XCircle } from "lucide-react";
 import { PolicyTester, TEST_TEMPLATES, getTemplateGroups, buildRequest } from "@/components/policy-tester";
@@ -18,6 +19,7 @@ const DEFAULT_TEXT =
   "Hello John Doe, my AWS key is AKIAIOSFODNN7EXAMPLE and my email is john@example.com";
 
 export default function PolicyEnginePage() {
+  const t = useTranslations("policy");
   const isPiiAdmin = useIsPiiAdmin();
   const [config, setConfig] = useState<ConfigState>(createDefaultState);
   const [showConfig, setShowConfig] = useState(false);
@@ -36,7 +38,7 @@ export default function PolicyEnginePage() {
   const evaluationId = useRef(0);
 
   if (!isPiiAdmin) {
-    return <div className="mx-auto max-w-3xl px-8 py-12 text-sm text-muted-foreground">The `pii-admin` role is required to use PII policy tools.</div>;
+    return <div className="mx-auto max-w-3xl px-8 py-12 text-sm text-muted-foreground">{t("access")}</div>;
   }
 
   const clearEvaluation = () => {
@@ -64,7 +66,7 @@ export default function PolicyEnginePage() {
       if (requestId === evaluationId.current) setResult(res);
     } catch {
       if (requestId === evaluationId.current) {
-        setError("Unable to evaluate this request. Please try again.");
+        setError(t("error"));
       }
     } finally {
       if (requestId === evaluationId.current) setLoading(false);
@@ -77,11 +79,10 @@ export default function PolicyEnginePage() {
       <div className="mb-8">
         <div className="flex items-center gap-3">
           <Shield className="h-6 w-6 text-sidebar-primary" />
-          <h1 className="text-2xl font-semibold tracking-tight">PII Policy</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
         </div>
         <p className="mt-2 text-sm text-muted-foreground">
-          Build your LLM policy, evaluate it against the shared PII Engine, then copy the generated
-          YAML into your client repo.
+          {t("intro")}
         </p>
       </div>
 
@@ -95,7 +96,7 @@ export default function PolicyEnginePage() {
             >
               <span className="flex items-center gap-2">
                 <Settings2 className="h-4 w-4 text-muted-foreground" />
-                Configure Policy
+                {t("configure")}
               </span>
               <ChevronDown
                 className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${
@@ -134,12 +135,12 @@ export default function PolicyEnginePage() {
           <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/20 border-b border-border">
             <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-              User input (e.g. LibreChat)
+              {t("userInput")}
             </span>
           </div>
           <div className="px-4 py-3 space-y-3">
             <div className="flex items-center gap-2">
-              <label htmlFor="policy-test-text" className="text-sm font-medium text-foreground">Test Text</label>
+              <label htmlFor="policy-test-text" className="text-sm font-medium text-foreground">{t("text")}</label>
               <select
                 value={template}
                 onChange={(e) => {
@@ -151,7 +152,7 @@ export default function PolicyEnginePage() {
                 }}
                  className="select select-bordered bg-base-100 text-sm"
               >
-                <option value="">Examples...</option>
+                <option value="">{t("examples")}</option>
                 {getTemplateGroups().map(({ group, keys }) => (
                   <optgroup key={group} label={group}>
                     {keys.map((key) => (
@@ -172,18 +173,18 @@ export default function PolicyEnginePage() {
               }}
               rows={4}
                className="textarea textarea-bordered w-full bg-base-100 font-mono text-sm resize-y"
-              placeholder="Enter text to test against the policy engine..."
+              placeholder={t("placeholder")}
             />
-            <label className="block space-y-1 text-sm" htmlFor="policy-test-model">Canonical model ID (optional)
+            <label className="block space-y-1 text-sm" htmlFor="policy-test-model">{t("model")}
               <input id="policy-test-model" list="policy-model-ids" className="input input-bordered w-full font-mono text-sm" value={destinationModel} maxLength={128} aria-invalid={!validModel} onChange={(event) => { setDestinationModel(event.target.value); clearEvaluation(); }} />
               <datalist id="policy-model-ids">{Object.keys(config.piiEngine.pii.modelSourcePolicies).map((id) => <option key={id} value={id} />)}</datalist>
-              <span className="block text-xs text-muted-foreground">Preview only; no model is invoked. Missing or unconfigured IDs use global source rules. Draft suggestions are explicit IDs, not upstream aliases.</span>
-              {!validModel && <span className="block text-xs text-error">Start with a letter or digit; use letters, digits, dots, underscores, slashes or hyphens.</span>}
+              <span className="block text-xs text-muted-foreground">{t("modelHelp")}</span>
+              {!validModel && <span className="block text-xs text-error">{t("modelFormat")}</span>}
             </label>
-            <label className="block space-y-1 text-sm" htmlFor="policy-test-sources">MCP sources (optional)
+            <label className="block space-y-1 text-sm" htmlFor="policy-test-sources">{t("sources")}
               <input id="policy-test-sources" className="input input-bordered w-full font-mono text-sm" value={mcpSourceText} aria-invalid={!validSources} onChange={(event) => { setMcpSourceText(event.target.value); clearEvaluation(); }} placeholder="MCP_TOOL_SALESFORCE, MCP_TOOL_BRAVE" />
-              <span className="block text-[11px] text-muted-foreground">Preview gateway-assigned classifications; separate up to 32 names with commas or spaces. This does not assign sources in real traffic.</span>
-              {!validSources && <span className="block text-xs text-error">Use MCP_TOOL_ names with uppercase letters, digits or underscores, at most 64 characters each (maximum 32 inputs).</span>}
+              <span className="block text-[11px] text-muted-foreground">{t("sourcesHelp")}</span>
+              {!validSources && <span className="block text-xs text-error">{t("sourceFormat")}</span>}
             </label>
             {error && (
                <div className="alert alert-error flex items-start gap-2" role="alert">
@@ -202,7 +203,7 @@ export default function PolicyEnginePage() {
                   }}
                    className="checkbox checkbox-primary checkbox-sm"
                 />
-                Evaluate with the draft policy shown above
+                {t("draft")}
               </label>
               <button
                 onClick={() => { void handleEvaluate(); }}
@@ -215,10 +216,10 @@ export default function PolicyEnginePage() {
                 ) : (
                   <Play className="h-4 w-4" />
                 )}
-                {loading ? "Evaluating..." : "Evaluate policy"}
+                {loading ? t("running") : t("evaluate")}
               </button>
             </div>
-            {loading && <p className="text-[11px] text-muted-foreground" role="status">Evaluating policy without calling a model...</p>}
+            {loading && <p className="text-[11px] text-muted-foreground" role="status">{t("runningHelp")}</p>}
           </div>
         </div>
 

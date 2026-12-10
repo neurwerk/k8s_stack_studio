@@ -155,7 +155,7 @@ function McpRow({ item, connections, connectionsEnabled, checking, connectionErr
       </tr>
       <tr id={`mcp-tools-${item.id}`} hidden={!expanded} className="border-b border-border bg-muted/20 text-xs leading-4">
         <td colSpan={4} className="px-4 py-4 text-xs leading-4 sm:px-8">
-          {state?.message && <p className="mb-3 text-muted-foreground">{state.message}</p>}
+          {state?.message && <p className="mb-3 text-muted-foreground">{t(state.message)}</p>}
           {state?.busy && !state.tools && <p role="status" className="text-muted-foreground">{t("loadingTools")}</p>}
           {state?.tools?.length === 0 && <p className="text-muted-foreground">{t("noTools")}</p>}
           {state?.tools && <table className="table w-full text-sm">

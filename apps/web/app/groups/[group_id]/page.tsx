@@ -65,7 +65,7 @@ export default function GroupDetailPage() {
         </div>
         {detail.subgroups_truncated && (
           <p className="mt-2 text-xs text-muted-foreground">
-            Only the first 25 subgroups are shown.
+            {t("firstGroups")}
           </p>
         )}
       </section>

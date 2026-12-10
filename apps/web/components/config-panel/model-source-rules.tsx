@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import type { EntityPolicyEntry } from "@/lib/config-generator";
 import { EntityRow } from "./entity-row";
@@ -9,13 +10,14 @@ export function ModelSourceRules({ policies, defaultTarget, onChange }: {
   defaultTarget: string;
   onChange: (policies: Record<string, EntityPolicyEntry[]>) => void;
 }) {
+  const t = useTranslations("policy");
   const [model, setModel] = useState("");
   const validModel = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(model) && !Object.hasOwn(policies, model);
   return <div className="space-y-3">
-    <p className="text-xs text-muted-foreground">Exact canonical model IDs only. Precedence: model source → model DEFAULT → global source → global DEFAULT → block. Empty model rules inherit global rules. Pass leaves text, safety and attachment checks active.</p>
+    <p className="text-xs text-muted-foreground">{t("exact")}</p>
     {Object.entries(policies).map(([id, rules]) => <fieldset key={id} className="space-y-2 rounded border border-border p-3">
       <legend className="px-1 font-mono text-xs">{id}</legend>
-      {!rules.length && <p className="text-xs text-muted-foreground">All sources inherit global rules.</p>}
+      {!rules.length && <p className="text-xs text-muted-foreground">{t("inherit")}</p>}
       {rules.map((entry, index) => <EntityRow key={index} entry={entry} sourceRule defaultTarget={defaultTarget}
         usedNames={rules.filter((_, item) => item !== index).map((item) => item.entityType)}
         onChange={(next) => { onChange({ ...policies, [id]: rules.map((rule, item) => item === index ? next : rule) }); }}
@@ -27,20 +29,20 @@ export function ModelSourceRules({ policies, defaultTarget, onChange }: {
           let suffix = 1;
           while (used.has(name)) name = `MCP_TOOL_SOURCE_${String(suffix++)}`;
           onChange({ ...policies, [id]: [...rules, { entityType: name, action: "block", params: {}, patterns: [] }] });
-        }}>Add model source rule</button>
+        }}>{t("addModelSource")}</button>
         <button className="btn btn-ghost btn-xs" onClick={() => {
           onChange(Object.fromEntries(Object.entries(policies).filter(([key]) => key !== id)));
-        }}>Remove model override</button>
+        }}>{t("removeModel")}</button>
       </div>
     </fieldset>)}
-    <label className="block space-y-1 text-xs">Canonical model ID
+    <label className="block space-y-1 text-xs">{t("canonical")}
       <input className="input input-bordered w-full font-mono text-sm" value={model} maxLength={128}
         aria-invalid={Boolean(model) && !validModel} onChange={(event) => { setModel(event.target.value); }} placeholder="provider/model-id" />
     </label>
-    {model && !validModel && <p className="text-xs text-error">Use a unique ID starting with a letter or digit, followed by letters, digits, dots, underscores, slashes or hyphens.</p>}
+    {model && !validModel && <p className="text-xs text-error">{t("unique")}</p>}
     <button className="btn btn-outline btn-xs" disabled={!validModel || Object.keys(policies).length >= 256} onClick={() => {
       onChange({ ...policies, [model]: [] });
       setModel("");
-    }}>Add explicit model</button>
+    }}>{t("addModel")}</button>
   </div>;
 }
