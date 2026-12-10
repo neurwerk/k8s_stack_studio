@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { UserTable } from "@/components/user-table";
 import { fetchRecentSignins, fetchSortedUsers, fetchUsers } from "@/lib/api/admin";
@@ -7,6 +8,7 @@ import { useIsKeycloakAdmin } from "@/lib/auth/roles";
 import type { KeycloakUser, RecentSignins, UserSortKey } from "@/lib/api/admin";
 
 export default function UsersPage() {
+  const t = useTranslations("directory");
   const isAdmin = useIsKeycloakAdmin();
   const [users, setUsers] = useState<KeycloakUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,7 +61,7 @@ export default function UsersPage() {
           })
           .catch(() => {
             if (!signal.aborted) {
-              setError("Unable to load users. Please try again.");
+              setError("usersFailed");
               setLoading(false);
             }
           });
@@ -77,10 +79,9 @@ export default function UsersPage() {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="alert alert-error max-w-md flex-col p-6 text-center text-sm">
-          <p className="font-semibold">Access Denied</p>
+          <p className="font-semibold">{t("denied")}</p>
           <p className="mt-1">
-            You need the <code className="font-mono">keycloak-admin</code> role to
-            view users.
+            {t("adminRole")}
           </p>
         </div>
       </div>
@@ -90,11 +91,11 @@ export default function UsersPage() {
   return (
     <div className="mx-auto max-w-[1600px] p-4 sm:p-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t("users")}</h1>
         <input
           type="text"
-          aria-label="Search users"
-          placeholder="Search users or user ID…"
+          aria-label={t("searchUsers")}
+          placeholder={t("userHint")}
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -105,9 +106,7 @@ export default function UsersPage() {
       </div>
 
       <p className="mb-4 text-sm text-muted-foreground">
-        Recent sign-in is the latest recorded successful Keycloak login across all clients in the
-        last 7 days, relative to the last lookup. History may be limited by retention or event
-        collection. No record does not mean the user has never signed in.
+        {t("recentHelp")}
       </p>
       <UserTable
         users={users}
@@ -129,9 +128,9 @@ export default function UsersPage() {
             setFirst(Math.max(0, first - 25));
           }}
         >
-          Previous
+          {t("previous")}
         </button>
-        <span>Page {first / 25 + 1}</span>
+        <span>{t("page", { page: first / 25 + 1 })}</span>
         <button
           className="btn btn-outline btn-sm"
           disabled={loading || !!error || (total === null ? users.length < 25 : first + 25 >= total)}
@@ -139,7 +138,7 @@ export default function UsersPage() {
             setFirst(first + 25);
           }}
         >
-          Next
+          {t("next")}
         </button>
       </div>
     </div>

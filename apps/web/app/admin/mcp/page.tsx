@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CircleAlert, RefreshCw, ShieldCheck } from "lucide-react";
 import { McpConnection } from "@/components/mcp-connection";
@@ -59,9 +60,7 @@ const SAMPLES: McpSetupStatus[] = SERVERS.map((server) => ({
   operation: null, available: true,
 }));
 
-function authLabel(server: McpSetupStatus): string {
-  return server.credential.owner === "individual" ? "Individual key" : server.credential.owner === "shared" ? "Shared key" : "No key";
-}
+
 
 interface Draft {
   selected: string[];
@@ -80,16 +79,22 @@ function initialDraft(server: McpSetupStatus): Draft {
 }
 
 export default function AdminMcpPage() {
+  const t = useTranslations("mcpAdmin");
   const session = useVerifiedSession();
   const allowed = (session.mcp_setup_available === true || (PREVIEW && session.mcp_catalog_available === true)) &&
     session.realm_roles.includes("mcp-admin");
   if (!allowed) {
-    return <p className="p-6 text-sm text-muted-foreground">MCP administrator access is required.</p>;
+    return <p className="p-6 text-sm text-muted-foreground">{t("admin")}</p>;
   }
   return <AdminMcpSetup key={session.subject} />;
 }
 
 function AdminMcpSetup() {
+  const t = useTranslations("mcpAdmin");
+  const locale = useLocale();
+  function authLabel(server: McpSetupStatus): string {
+    return server.credential.owner === "individual" ? t("individual") : server.credential.owner === "shared" ? t("shared") : t("noKey");
+  }
   const session = useVerifiedSession();
   const [selectedId, setSelectedId] = useState<ServerId>(PREVIEW ? "context7" : "");
   const [servers, setServers] = useState<McpSetupStatus[]>(PREVIEW ? SAMPLES : []);
@@ -225,7 +230,7 @@ function AdminMcpSetup() {
         ...(kind === "disable" ? { enabled: false, published_tools: [] } : {}),
         ...(kind === "refresh" ? { refreshed_at: new Date().toISOString() } : {}),
       }));
-      update(id, { message: "Saved locally. No live changes.",
+      update(id, { message: t("local"),
         ...(kind === "publish" ? { exampleKey: "", removeKey: false, dirty: false } : {}) });
       return;
     }
@@ -268,10 +273,10 @@ function AdminMcpSetup() {
     setToolReload((value) => value + 1);
   }
 
-  if (loading) return <p className="p-6 text-sm">Loading MCP Setup…</p>;
+  if (loading) return <p className="p-6 text-sm">{t("loading")}</p>;
   if (!server || !draft) return <div className="space-y-3 p-6 text-sm">
-    <p>{error || "No MCP servers are installed."}</p>
-    <button type="button" className="btn btn-sm btn-outline" onClick={reload}>Reload status</button>
+    <p>{error ? t(error) : t("none")}</p>
+    <button type="button" className="btn btn-sm btn-outline" onClick={reload}>{t("reload")}</button>
   </div>;
 
   const changed = draft.selected.length !== server.published_tools.length ||
@@ -281,15 +286,15 @@ function AdminMcpSetup() {
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-8">
       <header>
-        <h1 className="text-2xl font-semibold tracking-tight">MCP Setup</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
       </header>
       {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-error">
-        <p>{error}</p><button type="button" className="btn btn-sm btn-outline" onClick={reload}>Reload status</button>
+        <p>{t(error)}</p><button type="button" className="btn btn-sm btn-outline" onClick={reload}>{t("reload")}</button>
       </div>}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(220px,280px)_minmax(0,1fr)]">
-        <nav aria-label="MCP servers" className="card border border-border bg-card p-3">
-          <h2 className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Servers</h2>
+        <nav aria-label={t("mcpServers")} className="card border border-border bg-card p-3">
+          <h2 className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("servers")}</h2>
           <div className="space-y-1">
             {servers.map((item) => {
               return (
@@ -300,11 +305,11 @@ function AdminMcpSetup() {
                   <span className="flex items-center justify-between gap-2">
                     <span className="font-medium">{item.name}</span>
                     <span className={`badge badge-sm ${item.enabled && !item.publication_uncertain ? "badge-success" : "badge-ghost"}`}>
-                      {item.publication_uncertain ? "Unconfirmed" : item.enabled ? "Enabled" : "Disabled"}
+                      {item.publication_uncertain ? t("unconfirmed") : item.enabled ? t("enabled") : t("disabled")}
                     </span>
                   </span>
                   <span className="mt-1 block text-xs text-muted-foreground">
-                      {authLabel(item)} · {item.published_tools.length} tools {item.publication_uncertain ? "last confirmed" : "published"}
+                      {authLabel(item)} · {t(item.publication_uncertain ? "lastTools" : "publishedTools", { n: item.published_tools.length })}
                   </span>
                 </button>
               );
@@ -319,11 +324,11 @@ function AdminMcpSetup() {
                 <h2 id="selected-server" className="text-xl font-semibold">{server.name}</h2>
                 <p className="mt-1 text-sm text-muted-foreground">{authLabel(server)}</p>
               </div>
-              {!server.enabled && <span className="badge badge-outline">Disabled</span>}
+              {!server.enabled && <span className="badge badge-outline">{t("disabled")}</span>}
             </div>
             <div className="mt-5 grid gap-3 sm:grid-cols-3">
               {[
-                ["1", "Set up server"], ["2", "Review tools"], ["3", "Publish changes"],
+                ["1", t("setup")], ["2", t("review")], ["3", t("changes")],
               ].map(([number, label]) => (
                 <div key={number} className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{number}</span>
@@ -334,23 +339,23 @@ function AdminMcpSetup() {
           </section>
 
           <section className="card space-y-4 border border-border bg-card p-5 sm:p-6" aria-labelledby="setup-heading">
-            <h3 id="setup-heading" className="text-base font-semibold">1 · Server setup</h3>
+            <h3 id="setup-heading" className="text-base font-semibold">{t("setupHeading")}</h3>
             <div className="max-w-xl space-y-1 text-sm">
-              <p className="font-medium">Upstream MCP URL</p>
+              <p className="font-medium">{t("upstream")}</p>
               <p className="break-all rounded-lg border border-border bg-muted/30 px-3 py-2 font-mono text-xs select-text">
                 {server.url}
               </p>
             </div>
             {server.external_urls?.map((url) => <div key={url} className="max-w-xl space-y-1 text-sm">
-              <p className="font-medium">External MCP URL</p>
+              <p className="font-medium">{t("external")}</p>
               <p className="break-all rounded-lg border border-border bg-muted/30 px-3 py-2 font-mono text-xs select-text">{url}</p>
             </div>)}
             {server.oauth_app && <OAuthAppForm key={`${server.id}:${String(server.oauth_app.revision)}`}
               id={server.id} app={server.oauth_app} busy={busy} reload={load} onError={setError} />}
             {server.credential.owner === "shared" && <div className="space-y-2 text-sm">
               <label className="block max-w-xl space-y-1">
-                <span className="block font-medium">{keyConfigured ? "Replace API key" : "API key"}
-                  {server.credential.required && <><span className="text-error" aria-hidden="true"> *</span><span className="sr-only"> (required)</span></>}
+                <span className="block font-medium">{keyConfigured ? t("replace") : t("key")}
+                  {server.credential.required && <><span className="text-error" aria-hidden="true"> *</span><span className="sr-only">{t("required")}</span></>}
                 </span>
                 <input type="password" autoComplete="new-password" className="input w-full"
                   value={draft.exampleKey} required={server.credential.required && !keyConfigured} disabled={busy}
@@ -358,39 +363,39 @@ function AdminMcpSetup() {
               </label>
               {(draft.exampleKey.trim() || keyConfigured || server.credential.required || draft.removeKey) &&
                 <p className="text-xs text-muted-foreground">{draft.exampleKey.trim()
-                  ? "Key ready to publish." : draft.removeKey ? "Key will be removed on Publish." : keyConfigured ? "Key configured." : "Required before publishing."}</p>}
+                  ? t("ready") : draft.removeKey ? t("willRemove") : keyConfigured ? t("configuredKey") : t("requiredKey")}</p>}
               {!server.credential.required && keyConfigured && <button type="button" disabled={busy}
                 className="link link-primary text-xs" onClick={() => { update(selectedId, {
                   exampleKey: "", removeKey: true, message: "", dirty: true,
-                }); }}>Remove API key</button>}
+                }); }}>{t("remove")}</button>}
             </div>}
           </section>
 
           <section className="card space-y-4 border border-border bg-card p-5 sm:p-6" aria-labelledby="tools-heading">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <h3 id="tools-heading" className="text-base font-semibold">2 · Available tools</h3>
+              <h3 id="tools-heading" className="text-base font-semibold">{t("toolsHeading")}</h3>
               <div className="flex flex-col items-end gap-2">
                 <button type="button" className="btn btn-sm btn-outline w-36"
                   disabled={busy || !!retryAt || !canInvoke || !server.available ||
                     (individual ? connection?.status !== "connected" : server.credential.required && !server.key_configured)}
                   onClick={() => { void act("refresh"); }}>
-                  <RefreshCw className="h-4 w-4" aria-hidden /> Refresh tools
+                  <RefreshCw className="h-4 w-4" aria-hidden /> {t("refresh")}
                 </button>
                 {retryAt && <p role="status" className="text-xs text-muted-foreground">
-                  Retry Refresh tools at {new Date(retryAt).toLocaleTimeString()}.
+                  {t("retryAt", { time: new Date(retryAt).toLocaleTimeString(locale) })}
                 </p>}
                 {individual && canInvoke && <McpConnection key={selectedId} id={selectedId} status={connection?.status}
                   onRefresh={readConnection} confirmReauthorize />}
               </div>
             </div>
             {individual && connectionError &&
-              <p role="alert" className="text-xs text-error">Connection status unavailable.</p>}
-            {server.refreshed_at && <p className="text-xs text-muted-foreground">Last refreshed: {new Date(server.refreshed_at).toLocaleString()}</p>}
+              <p role="alert" className="text-xs text-error">{t("statusUnavailable")}</p>}
+            {server.refreshed_at && <p className="text-xs text-muted-foreground">{t("lastRefresh", { time: new Date(server.refreshed_at).toLocaleString(locale) })}</p>}
             {individual && connection?.status !== "connected" &&
-              <p className="text-xs text-muted-foreground">Connect your own {server.name} account to refresh its tools.</p>}
-            {toolsError && <p role="alert" className="text-xs text-error">{toolsError}</p>}
-            {toolsLoading && <p className="text-xs text-muted-foreground">Loading tools…</p>}
-            {!toolsLoading && !server.tools.length && <p className="text-sm text-muted-foreground">No tools discovered yet.</p>}
+              <p className="text-xs text-muted-foreground">{t("connect", { name: server.name })}</p>}
+            {toolsError && <p role="alert" className="text-xs text-error">{t(toolsError)}</p>}
+            {toolsLoading && <p className="text-xs text-muted-foreground">{t("loadingTools")}</p>}
+            {!toolsLoading && !server.tools.length && <p className="text-sm text-muted-foreground">{t("noTools")}</p>}
             <div className="divide-y divide-border rounded-lg border border-border">
               {server.tools.map((tool) => (
                 <div key={`${selectedId}-${tool.name}`} className="flex items-start gap-3 p-4 hover:bg-muted/30">
@@ -401,58 +406,56 @@ function AdminMcpSetup() {
                     <ToolDescription description={tool.description} />
                   </div>
                   <span className="badge badge-ghost badge-sm shrink-0">
-                      {server.publication_uncertain ? "Unconfirmed" : server.published_tools.includes(tool.name) && server.enabled ? "Published" : "Not published"}
+                      {server.publication_uncertain ? t("unconfirmed") : server.published_tools.includes(tool.name) && server.enabled ? t("published") : t("unpublished")}
                   </span>
                 </div>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">{draft.selected.length} selected · {server.published_tools.length} {server.publication_uncertain ? "last confirmed" : "published"}</p>
+            <p className="text-xs text-muted-foreground">{t("selected", { n: draft.selected.length })} · {t(server.publication_uncertain ? "lastTools" : "publishedTools", { n: server.published_tools.length })}</p>
           </section>
 
           <section className="card space-y-4 border border-border bg-card p-5 sm:p-6" aria-labelledby="publish-heading">
             <div>
-              <h3 id="publish-heading" className="text-base font-semibold">3 · Publish or disable</h3>
-              <p className="text-sm text-muted-foreground">Publish the chosen tools for permitted users, or disable this server for everyone.</p>
+              <h3 id="publish-heading" className="text-base font-semibold">{t("publishHeading")}</h3>
+              <p className="text-sm text-muted-foreground">{t("publishHelp")}</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" className="btn btn-primary" disabled={busy || !keyReady || !server.available ||
                 (server.enabled && !changed && server.operation?.state !== "failed")} onClick={() => { void act("publish"); }}>
-                <ShieldCheck className="h-4 w-4" aria-hidden /> Publish
+                <ShieldCheck className="h-4 w-4" aria-hidden /> {t("publish")}
               </button>
               {(server.enabled || server.publication_uncertain) && <button type="button" className="btn btn-outline btn-error" disabled={busy} onClick={() => { setConfirmDisable(true); }}>
-                Disable server
+                {t("disable")}
               </button>}
             </div>
             {confirmDisable && <div className="rounded-lg border border-error/40 bg-error/5 p-4 text-sm">
-              <p className="font-medium">Disable {server.name} for everyone?</p>
+              <p className="font-medium">{t("confirmDisable", { name: server.name })}</p>
               <div className="mt-3 flex gap-2">
-                <button type="button" className="btn btn-sm btn-error" onClick={() => { void act("disable"); }}>Disable server</button>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setConfirmDisable(false); }}>Cancel</button>
+                <button type="button" className="btn btn-sm btn-error" onClick={() => { void act("disable"); }}>{t("disable")}</button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setConfirmDisable(false); }}>{t("cancel")}</button>
               </div>
             </div>}
             {server.publication_uncertain && <p role="status" className="text-sm text-muted-foreground">
-              Live tool membership is not confirmed. Refresh tools or retry Publish / Disable.
+              {t("unconfirmedHelp")}
             </p>}
             {sending?.id === selectedId ? <p role="status" className="text-sm text-muted-foreground">
-              {sending.kind === "refresh" ? "Refreshing tools…" : sending.kind === "disable" ? "Disabling…" : "Publishing…"}
+              {sending.kind === "refresh" ? t("refreshing") : sending.kind === "disable" ? t("disabling") : t("publishing")}
             </p> : server.operation && <p role={server.operation.state === "failed" ? "alert" : "status"}
               className={`text-sm ${server.operation.state === "failed" ? "text-error" : "text-muted-foreground"}`}>
-              {operationMessage(server)}
+              {t(operationMessage(server))}
             </p>}
           </section>
         </div>
       </div>
 
       {PREVIEW && <><hr className="border-border" />
-      <section aria-label="Development preview" className="space-y-4 rounded-lg border border-error/25 bg-error/5 p-5">
+      <section aria-label={t("preview")} className="space-y-4 rounded-lg border border-error/25 bg-error/5 p-5">
         <div className="flex items-start gap-3 text-sm">
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden />
           <div className="space-y-1">
-            <h2 className="font-semibold">Development preview</h2>
-            <p>This page uses sample URLs and tools. Changes are only in browser memory:
-              publishing or disabling here does not change live access. Do not enter real credentials.</p>
-            <p>Refresh does not contact a provider. Publishing an example key only keeps its configured status;
-              the entered text is discarded on Publish. No key is sent to OpenBao or a provider.
+            <h2 className="font-semibold">{t("preview")}</h2>
+            <p>{t("previewHelp")}</p>
+            <p>{t("previewRefresh")}
               </p>
           </div>
         </div>
@@ -470,6 +473,7 @@ function OAuthAppForm({ id, app, busy, reload, onError }: {
   id: string; app: NonNullable<McpSetupStatus["oauth_app"]>; busy: boolean;
   reload: (signal?: AbortSignal) => Promise<void>; onError: (error: string) => void;
 }) {
+  const t = useTranslations("mcpAdmin");
   const [clientId, setClientId] = useState(app.client_id);
   const [secret, setSecret] = useState("");
   const [waiting, setWaiting] = useState(false);
@@ -482,7 +486,7 @@ function OAuthAppForm({ id, app, busy, reload, onError }: {
     }); }, 5000);
     const timeout = window.setTimeout(() => {
       setWaiting(false);
-      onError("OAuth application activation has not been confirmed.");
+      onError("oauthUnconfirmed");
     }, 300000);
     return () => { controller.abort(); window.clearInterval(timer); window.clearTimeout(timeout); };
   }, [waiting, reload, onError]);
@@ -497,21 +501,22 @@ function OAuthAppForm({ id, app, busy, reload, onError }: {
     } catch (error) { setWaiting(false); onError(setupError(error)); }
   }
   return <form className="max-w-xl space-y-3 text-sm" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <label className="block space-y-1"><span className="block font-medium">Callback URL</span>
+    <label className="block space-y-1"><span className="block font-medium">{t("callback")}</span>
       <input className="input w-full" value={app.redirect_uri} readOnly /></label>
-    <label className="block space-y-1"><span className="block font-medium">Client ID</span>
+    <label className="block space-y-1"><span className="block font-medium">{t("client")}</span>
       <input className="input w-full" value={clientId} required maxLength={1024} autoComplete="off" disabled={busy || waiting}
         onChange={(event) => { setClientId(event.target.value); }} /></label>
-    {app.requires_secret && <label className="block space-y-1"><span className="block font-medium">Client secret</span>
+    {app.requires_secret && <label className="block space-y-1"><span className="block font-medium">{t("secret")}</span>
       <input type="password" className="input w-full" value={secret} maxLength={16384} autoComplete="new-password"
         disabled={busy || waiting} onChange={(event) => { setSecret(event.target.value); }} /></label>}
     <button type="submit" className="btn btn-sm btn-outline" aria-busy={waiting}
-      disabled={busy || waiting || !clientId.trim() || (app.applied && clientId.trim() === baseline && !secret)}>Save</button>
-    {!app.applied && <span role="alert" className="text-error"><CircleAlert aria-label="Application not active" /></span>}
+      disabled={busy || waiting || !clientId.trim() || (app.applied && clientId.trim() === baseline && !secret)}>{t("save")}</button>
+    {!app.applied && <span role="alert" className="text-error"><CircleAlert aria-label={t("inactive")} /></span>}
   </form>;
 }
 
 function ToolDescription({ description }: { description: string }) {
+  const t = useTranslations("mcpAdmin");
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const text = useRef<HTMLParagraphElement>(null);
@@ -531,7 +536,7 @@ function ToolDescription({ description }: { description: string }) {
       <p ref={text} className={`whitespace-pre-wrap break-words ${expanded ? "" : "line-clamp-3"}`}>{description || "—"}</p>
       {(overflowing || expanded) && <button type="button" className="link link-primary mt-1 text-xs font-normal"
         aria-expanded={expanded} onClick={() => { setExpanded(!expanded); }}>
-        {expanded ? "Show less" : "Show more"}
+        {expanded ? t("less") : t("more")}
       </button>}
     </div>
   );

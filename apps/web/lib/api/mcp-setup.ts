@@ -57,36 +57,36 @@ export function changeMcp(id: string, kind: "disable" | "refresh", body: McpChan
 }
 export function setupError(error: unknown): string {
   if (error instanceof ApiRequestError) {
-    if (error.status === 409) return "Setup changed or an action is running. Reload status and retry.";
-    if (error.status === 401 || error.status === 403) return "Access denied. Check your permissions.";
-    if (error.status === 422) return "Check the API key and selected tools.";
+    if (error.status === 409) return "changed";
+    if (error.status === 401 || error.status === 403) return "denied";
+    if (error.status === 422) return "invalid";
   }
-  return "MCP Setup is unavailable. Reload status and try again.";
+  return "unavailable";
 }
 
 const ERRORS: Record<string, string> = {
-  "api-key-required": "Enter the required API key and Publish.",
-  "key-entry-required": "The key was not saved. Enter it again and Publish.",
-  "activation-timeout": "The key has not reached the running server. Retry Publish.",
-  "credential-store-unavailable": "The key store is unavailable. Retry Publish.",
-  "credential-changed": "The API key changed during publication. Retry Publish.",
-  "tools-changed-refresh-required": "The tool list changed. Refresh tools and Publish again.",
-  "refresh-failed": "Refresh failed. Check the key or your connection, then retry.",
-  "refresh-interrupted": "Refresh was interrupted. Refresh tools again.",
-  "discovery-retry-required": "Discovery is temporarily unavailable. Retry Refresh tools once the wait ends.",
-  "native-unavailable": "The MCP service is unavailable. Retry the action.",
-  "publication-unconfirmed": "Publication could not be confirmed. Retry Publish.",
+  "api-key-required": "enterKey",
+  "key-entry-required": "repeatKey",
+  "activation-timeout": "keyWait",
+  "credential-store-unavailable": "storeFailed",
+  "credential-changed": "keyChanged",
+  "tools-changed-refresh-required": "toolsChanged",
+  "refresh-failed": "refreshFailed",
+  "refresh-interrupted": "interrupted",
+  "discovery-retry-required": "retryLater",
+  "native-unavailable": "serviceDown",
+  "publication-unconfirmed": "notConfirmed",
 };
 
 export function operationMessage(server: McpSetupStatus): string {
   const operation = server.operation;
   if (!operation) return "";
-  if (operation.state === "failed") return ERRORS[operation.error_code ?? ""] ?? "The action failed. Check server setup and retry.";
+  if (operation.state === "failed") return ERRORS[operation.error_code ?? ""] ?? "failed";
   if (operation.state === "succeeded") {
-    if (operation.kind === "disable") return "Server disabled. Your tool selection is saved.";
-    if (operation.kind === "refresh") return "Tool list refreshed.";
-    return server.enabled ? "Published." : "Configured. Select tools and Publish to make them available.";
+    if (operation.kind === "disable") return "serverDisabled";
+    if (operation.kind === "refresh") return "refreshed";
+    return server.enabled ? "publishedDone" : "configured";
   }
-  if (operation.phase === "waiting-for-key-activation") return "Waiting for the API key to reach the running server…";
-  return operation.kind === "disable" ? "Disabling…" : operation.kind === "refresh" ? "Refreshing tools…" : "Publishing…";
+  if (operation.phase === "waiting-for-key-activation") return "waiting";
+  return operation.kind === "disable" ? "disabling" : operation.kind === "refresh" ? "refreshing" : "publishing";
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale, useTranslations } from "next-intl";
+import { ProfileLanguage } from "@/components/profile-language";
 import { UserStatus } from "@/components/user-status";
 
 import { ArrowLeft, Loader2, UserIcon } from "lucide-react";
@@ -32,6 +34,8 @@ export default function UserDetailPage() {
 }
 
 function UserDetail({ userId }: { userId: string }) {
+  const t = useTranslations("profile");
+  const locale = useLocale();
   const currentUserId = useCurrentUserId();
   const isKeycloakAdmin = useIsKeycloakAdmin();
   const isApiKeyAdmin = useIsApiKeyAdmin();
@@ -67,7 +71,7 @@ function UserDetail({ userId }: { userId: string }) {
         if (error instanceof ApiRequestError && error.status === 404) {
           setNotFound(true);
         } else {
-          setError("Unable to load the user profile. Please try again.");
+          setError("loadFailed");
         }
       })
       .finally(() => {
@@ -120,15 +124,15 @@ function UserDetail({ userId }: { userId: string }) {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="alert alert-error max-w-md flex-col p-6 text-center text-sm">
-          <p className="font-semibold">Access Denied</p>
-          <p className="mt-1">You do not have permission to view this user's profile.</p>
+          <p className="font-semibold">{t("denied")}</p>
+          <p className="mt-1">{t("forbidden")}</p>
           {isKeycloakAdmin && (
             <Link
               href="/users"
               className="mt-3 inline-flex items-center gap-1 text-sm font-medium underline hover:no-underline"
             >
               <ArrowLeft className="h-4 w-4" />
-              Back to users
+              {t("back")}
             </Link>
           )}
         </div>
@@ -148,8 +152,8 @@ function UserDetail({ userId }: { userId: string }) {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="alert alert-error max-w-md block p-6 text-sm" role="alert">
-          <p className="font-semibold">Error</p>
-          <p className="mt-1">{error}</p>
+          <p className="font-semibold">{t("error")}</p>
+          <p className="mt-1">{t("loadFailed")}</p>
         </div>
       </div>
     );
@@ -159,10 +163,10 @@ function UserDetail({ userId }: { userId: string }) {
     return (
       <div className="flex h-full items-center justify-center text-muted-foreground" role="status">
         <div className="text-center">
-          <h1 className="text-xl font-semibold">User not found</h1>
+          <h1 className="text-xl font-semibold">{t("notFound")}</h1>
           {isKeycloakAdmin && (
             <Link href="/users" className="mt-3 inline-flex items-center gap-1 text-sm text-primary hover:underline">
-              <ArrowLeft className="h-4 w-4" /> Back to users
+              <ArrowLeft className="h-4 w-4" /> {t("back")}
             </Link>
           )}
         </div>
@@ -179,11 +183,12 @@ function UserDetail({ userId }: { userId: string }) {
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-4 w-4" />
-            Users
+            {t("users")}
           </Link>
         </div>
       )}
 
+      {isSelf && <ProfileLanguage />}
       {user ? (
         <div className="card border border-border bg-card p-6">
           <div className="flex items-center gap-4">
@@ -203,15 +208,15 @@ function UserDetail({ userId }: { userId: string }) {
 
           <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
             <div>
-              <p className="text-muted-foreground">Email</p>
+              <p className="text-muted-foreground">{t("email")}</p>
               <p>{user.email || "—"}</p>
             </div>
             <div>
-              <p className="text-muted-foreground">User ID</p>
+              <p className="text-muted-foreground">{t("userId")}</p>
               <p className="font-mono text-xs">{user.id}</p>
             </div>
             <div>
-              <p className="text-muted-foreground">Roles</p>
+              <p className="text-muted-foreground">{t("roles")}</p>
               {roles.length > 0 ? (
                 <ul className="mt-1 flex flex-wrap gap-1.5">
                   {roles.map((role) => (
@@ -222,14 +227,14 @@ function UserDetail({ userId }: { userId: string }) {
                 </ul>
               ) : (
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {!isSelf && !access && accessErrorUserId !== userId ? "Loading roles…" :
-                    accessErrorUserId === userId ? "Unable to load roles." : "No roles assigned."}
+                  {!isSelf && !access && accessErrorUserId !== userId ? t("loadingRoles") :
+                    accessErrorUserId === userId ? t("rolesFailed") : t("noRoles")}
                 </p>
               )}
             </div>
             <div>
-              <p className="text-muted-foreground">Created</p>
-              <p>{new Date(user.createdTimestamp).toLocaleDateString()}</p>
+              <p className="text-muted-foreground">{t("created")}</p>
+              <p>{new Date(user.createdTimestamp).toLocaleDateString(locale)}</p>
             </div>
             <UserAccess groups={groups} groupsTruncated={groupsTruncated ?? false}
               error={groupsUnavailable} canViewGroup={isKeycloakAdmin} />
@@ -237,9 +242,9 @@ function UserDetail({ userId }: { userId: string }) {
         </div>
       ) : canManageKeys ? (
         <div className="card border border-border bg-card p-6">
-          <h1 className="text-xl font-semibold">Neurwerk access key management</h1>
+          <h1 className="text-xl font-semibold">{t("keys")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Manage Neurwerk access keys for user <span className="break-all font-mono text-xs">{userId}</span>.
+            {t("keyUser", { user: userId })}
           </p>
         </div>
       ) : null}

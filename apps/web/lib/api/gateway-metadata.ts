@@ -42,10 +42,6 @@ export interface GatewayMetadata {
   cost_known: boolean | null;
 }
 
-export const billingLabels: Record<string, string> = {
-  global_api: "Global API", override_api: "Override API", subscription: "Subscription", unknown: "Unknown billing",
-};
-
 export function gatewayParams(filters: GatewayFilters): Record<string, string> {
   return Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ""));
 }

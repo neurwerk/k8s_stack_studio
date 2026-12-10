@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "next-intl";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import {
@@ -19,21 +20,6 @@ import type { PersonMetric, UsagePreset } from "@/lib/usage-dashboard";
 const panel = "card min-w-0 border border-border bg-card p-4 sm:p-6";
 const control = "select select-bordered min-w-0 bg-base-100 text-sm";
 
-function count(value: number): string {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
-}
-
-function dollars(value: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency", currency: "USD", maximumFractionDigits: 4,
-  }).format(value);
-}
-
-function dayLabel(value: string): string {
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
-    .format(new Date(`${value}T00:00:00Z`));
-}
-
 interface UsageResult {
   key: string;
   range: UsageDateRange;
@@ -48,25 +34,43 @@ const appLabels = new Map<string, string>([
   ["dify", "Dify"],
 ]);
 
-function sourceLabel(source: UsageSource): string {
-  if (source.kind === "app") return source.id ? appLabels.get(source.id) ?? source.id : "Unknown app";
-  return source.name ?? (source.id ? `API key ${source.id}` : "No recorded app or API key");
-}
-
 export default function UsagePage() {
+  const t = useTranslations("usage");
   const userId = useCurrentUserId();
   const isAdmin = useHasRole("langfuse-admin");
   const canReadNames = useIsKeycloakAdmin();
-  if (!userId) return <p className="p-6 text-sm text-muted-foreground">Loading usage…</p>;
+  if (!userId) return <p className="p-6 text-sm text-muted-foreground">{t("loading")}</p>;
   return <UsageDashboard key={`${userId}:${String(isAdmin)}`} userId={userId} isAdmin={isAdmin} canReadNames={canReadNames} />;
 }
 
 function UsageDashboard({ userId, isAdmin, canReadNames }: {
   userId: string; isAdmin: boolean; canReadNames: boolean;
 }) {
+  const t = useTranslations("usage");
+  const locale = useLocale();
+  function count(value: number): string {
+    return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
+  }
+
+  function dollars(value: number): string {
+    return new Intl.NumberFormat(locale, {
+      style: "currency", currency: "USD", maximumFractionDigits: 4,
+    }).format(value);
+  }
+
+  function dayLabel(value: string): string {
+    return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" })
+      .format(new Date(`${value}T00:00:00Z`));
+  }
+
+  function sourceLabel(source: UsageSource): string {
+    if (source.kind === "app") return source.id ? appLabels.get(source.id) ?? source.id : t("unknownApp");
+    return source.name ?? (source.id ? t("keyId", { id: source.id }) : t("noSource"));
+  }
+
   const [selected, setSelected] = useState(isAdmin ? "all" : userId);
   const [kind, setKind] = useState<UsageKind>("llm");
-  const callsLabel = kind === "mcp" ? "Tool calls" : "Native LLM records";
+  const callsLabel = kind === "mcp" ? t("calls") : t("llmRecords");
   const [range, setRange] = useState<UsageDateRange>();
   const [preset, setPreset] = useState<UsagePreset>("month");
   const [draftStart, setDraftStart] = useState("");
@@ -118,7 +122,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
         setDraftStart(bounds.start);
         setDraftEnd(bounds.end);
       } catch {
-        if (!controller.signal.aborted) setError("Unable to load usage. Please try again.");
+        if (!controller.signal.aborted) setError("loadFailed");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -170,13 +174,13 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
     summary?.models.findLastIndex((_, index) => Number(day[`model${String(index)}`]) > 0) ?? -1);
   const rankedModels = rankModels(summary?.models ?? [], modelMetric);
   const maxModelMetric = rankedModels[0]?.[modelMetric] ?? 0;
-  const label = (id: string) => (canReadNames ? names[id] : undefined) ?? (id === userId ? "You" : "Identity unavailable");
+  const label = (id: string) => (canReadNames ? names[id] : undefined) ?? (id === userId ? t("you") : t("noIdentity"));
   const activeIds = new Set(people.map((person) => person.user_id));
   const category = (person: UsagePersonSources) => {
-    if (person.user_id === null) return "Unknown ownership";
-    if ((canReadNames && identities[person.user_id] === "service") || person.credentials.some((key) => key.kind === "managed")) return "System / service accounts";
-    if (canReadNames && identities[person.user_id] === "human") return "People";
-    return "Unresolved identities";
+    if (person.user_id === null) return t("noOwner");
+    if ((canReadNames && identities[person.user_id] === "service") || person.credentials.some((key) => key.kind === "managed")) return t("services");
+    if (canReadNames && identities[person.user_id] === "human") return t("people");
+    return t("unresolved");
   };
   const maxPersonMetric = ranked[0]?.total[metric] ?? 0;
   const origins = [...(shown?.sources.origins ?? [])].sort((a, b) => b[originMetric] - a[originMetric]);
@@ -186,12 +190,12 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
     <main className="mx-auto max-w-[1600px] space-y-5 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Usage</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{kind === "llm" ? "Native LLM records, token usage and cost completeness." : "Recorded MCP tool calls and gross usage costs in USD; tokens are unavailable. Provider credits apply separately."}{shown?.usage.coverage?.complete === false && " Usage coverage is incomplete."}{shown?.usage.coverage?.stale && " Collection is stale."}</p>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{kind === "llm" ? t("llmDescription") : t("mcpDescription")}{shown?.usage.coverage?.complete === false && t("partial")}{shown?.usage.coverage?.stale && t("stale")}</p>
         </div>
         <div className="flex items-center gap-3">
         <label className="flex items-center gap-2 text-sm">LLM
-          <input type="checkbox" className="toggle toggle-primary toggle-sm" aria-label="Show MCP usage"
+          <input type="checkbox" className="toggle toggle-primary toggle-sm" aria-label={t("showMcp")}
             checked={kind === "mcp"} onChange={(event) => {
               setKind(event.target.checked ? "mcp" : "llm");
               if (event.target.checked) {
@@ -205,22 +209,22 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
         </label>
         <button type="button" onClick={() => { setRefresh((value) => value + 1); }}
           className="btn btn-outline inline-flex items-center gap-2">
-          <RefreshCw className="h-4 w-4" aria-hidden="true" /> Refresh
+          <RefreshCw className="h-4 w-4" aria-hidden="true" /> {t("refresh")}
         </button>
         </div>
       </div>
 
-      <section className={panel} aria-label="Usage filters">
+      <section className={panel} aria-label={t("filters")}>
         {isAdmin && (
           <label className="mb-4 flex max-w-md flex-col gap-1 text-xs font-medium text-muted-foreground">
-            Person or account
+            {t("person")}
             <select className={control} value={selected} onChange={(event) => { setSelected(event.target.value); }}>
-              <option value="all">All people</option>
-              <option value={userId}>My usage</option>
+              <option value="all">{t("all")}</option>
+              <option value={userId}>{t("mine")}</option>
               {selected !== "all" && selected !== userId && !activeIds.has(selected) && (
                 <option value={selected}>{label(selected)}</option>
               )}
-              {["People", "System / service accounts", "Unresolved identities"].map((group) => <optgroup key={group} label={group}>
+              {[t("people"), t("services"), t("unresolved")].map((group) => <optgroup key={group} label={group}>
                 {(selected === "all" ? ranked : directory).filter((person) => person.user_id !== null && person.user_id !== userId && activeIds.has(person.user_id) && category(person) === group).map((person) => person.user_id !== null && <option key={person.user_id} value={person.user_id}>{label(person.user_id)} · {person.user_id}</option>)}
               </optgroup>)}
             </select>
@@ -230,22 +234,22 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
           event.preventDefault();
           const chosen = { start: draftStart, end: draftEnd };
           if (!today || !validRange(chosen, today)) {
-            setDateError("Choose 1 to 3660 days, in order, ending no later than today.");
+            setDateError(t("dateError"));
             return;
           }
           setDateError(null);
           setRange(chosen);
           setPreset("custom");
         }}>
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">From
-            <input aria-label="From" type="date" className="input input-bordered bg-base-100" value={draftStart}
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">{t("from")}
+            <input aria-label={t("from")} type="date" className="input input-bordered bg-base-100" value={draftStart}
               max={today} onChange={(event) => { setDraftStart(event.target.value); setPreset("custom"); }} />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">To
-            <input aria-label="To" type="date" className="input input-bordered bg-base-100" value={draftEnd}
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">{t("to")}
+            <input aria-label={t("to")} type="date" className="input input-bordered bg-base-100" value={draftEnd}
               max={today} onChange={(event) => { setDraftEnd(event.target.value); setPreset("custom"); }} />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">Range
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">{t("range")}
             <select className={control} value={preset} onChange={(event) => {
               const next = event.target.value as UsagePreset;
               setPreset(next);
@@ -257,43 +261,43 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                 setDateError(null);
               }
             }}>
-              <option value="month">This month</option>
-              <option value="7d">Last 7 days</option>
-              <option value="30d">Last 30 days</option>
-              <option value="last_month">Last month</option>
-              <option value="custom">Custom</option>
+              <option value="month">{t("month")}</option>
+              <option value="7d">{t("week")}</option>
+              <option value="30d">{t("thirty")}</option>
+              <option value="last_month">{t("prevMonth")}</option>
+              <option value="custom">{t("custom")}</option>
             </select>
           </label>
-          <button type="submit" className="btn btn-primary">Apply</button>
+          <button type="submit" className="btn btn-primary">{t("apply")}</button>
           <span className="pb-2 text-xs text-muted-foreground">
-            {shown ? shown.usage.timezone : "Up to 10 years"}
+            {shown ? shown.usage.timezone : t("maxRange")}
           </span>
           {dateError && <p role="alert" className="w-full text-sm text-destructive">{dateError}</p>}
         </form>
         <details className="mt-4">
-          <summary className="cursor-pointer text-sm">App, platform key and gateway filters</summary>
+          <summary className="cursor-pointer text-sm">{t("moreFilters")}</summary>
           <div className="mt-3"><GatewayClassificationFilters value={filters} onChange={setFilters} /></div>
         </details>
-        {Object.values(filters).some(Boolean) && <button type="button" className="btn btn-outline mt-3" onClick={() => { setFilters({}); }}>Clear usage filters</button>}
+        {Object.values(filters).some(Boolean) && <button type="button" className="btn btn-outline mt-3" onClick={() => { setFilters({}); }}>{t("clear")}</button>}
       </section>
 
       {!shown && (
         <div className={panel} role={error ? "alert" : "status"}>
-          {error ?? "Loading usage…"}
+          {error ? t(error) : t("loading")}
         </div>
       )}
       {shown && summary && (
         <>
-          {loading && <p role="status" className="text-sm text-muted-foreground">Refreshing usage…</p>}
-          {error && <p role="alert" className="text-sm text-destructive">{error} Showing the last loaded range.</p>}
-          <section aria-label="Usage totals" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          {loading && <p role="status" className="text-sm text-muted-foreground">{t("refreshing")}</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{t("retained")}</p>}
+          <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             {([
-              ["Tokens", <AccountingValue key="tokens" metric={summary.totals.accounting.tokens} reported={summary.totals.total_tokens} />],
-              ["Cost (USD)", <AccountingValue key="cost" metric={summary.totals.accounting.cost_usd} reported={summary.totals.cost_usd} currency />],
+              [t("tokens"), <AccountingValue key="tokens" metric={summary.totals.accounting.tokens} reported={summary.totals.total_tokens} />],
+              [t("cost"), <AccountingValue key="cost" metric={summary.totals.accounting.cost_usd} reported={summary.totals.cost_usd} currency />],
               [callsLabel, count(summary.totals.requests)],
-              [kind === "mcp" ? "Server / tools" : "Models", count(summary.models.length)],
-              [selected === "all" ? "Recorded principals" : "Token completeness",
-                selected === "all" ? count(ranked.filter((person) => person.user_id !== null).length) : summary.totals.accounting.tokens.state],
+              [kind === "mcp" ? t("servers") : t("models"), count(summary.models.length)],
+              [selected === "all" ? t("principals") : t("completeness"),
+                selected === "all" ? count(ranked.filter((person) => person.user_id !== null).length) : t(({ known: "stateKnown", partial: "statePartial", unknown: "stateUnknown" } as const)[summary.totals.accounting.tokens.state])],
             ] as const).map(([title, value]) => (
               <div key={title} className={panel}>
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
@@ -301,23 +305,23 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
               </div>
             ))}
           </section>
-          <section className={panel} aria-label="Usage per person">
+          <section className={panel} aria-label={t("perPerson")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">{selected === "all" ? "Usage per person" : `Usage for ${label(selected)}`}</h2>
-              <label className="text-xs text-muted-foreground">Rank by{" "}<select className={control} value={metric} onChange={(event) => { setMetric(event.target.value as PersonMetric); }}>
-                <option value="total_tokens" disabled={kind === "mcp"}>Reported tokens</option><option value="cost_usd">Reported USD</option><option value="requests">{callsLabel}</option>
+              <h2 className="text-xl font-semibold">{selected === "all" ? t("perPerson") : t("usageFor", { name: label(selected) })}</h2>
+              <label className="text-xs text-muted-foreground">{t("rankBy")} {" "}<select className={control} value={metric} onChange={(event) => { setMetric(event.target.value as PersonMetric); }}>
+                <option value="total_tokens" disabled={kind === "mcp"}>{t("reportedTokens")}</option><option value="cost_usd">{t("reportedCost")}</option><option value="requests">{callsLabel}</option>
               </select></label>
             </div>
-            <p className="mt-2 text-sm text-muted-foreground">Select a person to see their originating apps and platform API keys. Each is a separate breakdown of the same usage; do not add them together.</p>
+            <p className="mt-2 text-sm text-muted-foreground">{t("selectPerson")}</p>
             {shown.sources.key_name_enrichment && (shown.sources.key_name_enrichment.limit_reached || shown.sources.key_name_enrichment.lookup_failed) && <p role="status" className="mt-2 text-sm text-muted-foreground">
-              {shown.sources.key_name_enrichment.limit_reached && "The 5,000-key name lookup limit was reached. "}
-              {shown.sources.key_name_enrichment.lookup_failed && "Some key name lookups could not be completed. "}
-              Names were looked up for {count(shown.sources.key_name_enrichment.looked_up_keys)} of {count(shown.sources.key_name_enrichment.eligible_keys)} eligible keys; other names were not looked up. All recorded usage remains included; this does not change token or cost completeness.
+              {shown.sources.key_name_enrichment.limit_reached && t("limited")}
+              {shown.sources.key_name_enrichment.lookup_failed && t("failedLookup")}
+              {t("lookups", { found: shown.sources.key_name_enrichment.looked_up_keys, total: shown.sources.key_name_enrichment.eligible_keys })}
             </p>}
             <div className="mt-5 overflow-x-auto"><table className="table w-full min-w-[640px] text-left text-sm">
               <thead className="border-b border-border text-xs uppercase text-muted-foreground"><tr>
-                <th className="py-3 pr-4">Person or account</th><th className="px-3 text-right">Tokens</th>
-                <th className="px-3 text-right">Cost (USD)</th><th className="pl-3 text-right">{callsLabel}</th>
+                <th className="py-3 pr-4">{t("person")}</th><th className="px-3 text-right">{t("tokens")}</th>
+                <th className="px-3 text-right">{t("cost")}</th><th className="pl-3 text-right">{callsLabel}</th>
               </tr></thead><tbody>{visiblePeople.map((person) => {
                 const id = person.user_id ?? "unknown";
                 const expanded = expandedPerson === id;
@@ -325,7 +329,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                   <td className="max-w-xs py-3 pr-4 font-medium"><button type="button" aria-expanded={expanded}
                     className="w-full text-left hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
                     onClick={() => { setExpandedPerson(expanded ? null : id); }}>
-                    <span className="break-all">{person.user_id === null ? "Unknown ownership" : label(person.user_id)}</span>
+                    <span className="break-all">{person.user_id === null ? t("noOwner") : label(person.user_id)}</span>
                     <span className="ml-2 text-xs text-muted-foreground" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
                     <span className="mt-2 block h-1.5 rounded-full bg-muted"><span className="block h-full rounded-full bg-primary"
                       style={{ width: usageBarWidth(person.total[metric], maxPersonMetric) }} /></span>
@@ -334,59 +338,59 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                   <td className="px-3 text-right tabular-nums"><AccountingValue metric={person.total.accounting?.cost_usd} reported={person.total.cost_usd} currency /></td>
                   <td className="pl-3 text-right tabular-nums">{count(person.total.requests)}</td>
                 </tr>{expanded && <tr className="border-b border-border/70 bg-muted/30"><td colSpan={4} className="p-4">
-                   <p className="mb-2 text-sm font-medium">Originating apps</p>
+                   <p className="mb-2 text-sm font-medium">{t("origins")}</p>
                    {person.apps.length ? <table className="table w-full text-left text-sm"><thead><tr>
-                      <th>App</th><th className="text-right">Tokens</th><th className="text-right">Cost (USD)</th><th className="text-right">{callsLabel}</th>
+                      <th>App</th><th className="text-right">{t("tokens")}</th><th className="text-right">{t("cost")}</th><th className="text-right">{callsLabel}</th>
                    </tr></thead><tbody>{person.apps.map((app) => <tr key={app.id ?? "unknown"}>
-                     <td className="break-all">{app.id ? appLabels.get(app.id) ?? app.id : "No recorded app"}</td>
+                     <td className="break-all">{app.id ? appLabels.get(app.id) ?? app.id : t("noApp")}</td>
                      <td className="text-right tabular-nums"><AccountingValue metric={app.accounting?.tokens} reported={app.total_tokens} /></td>
                      <td className="text-right tabular-nums"><AccountingValue metric={app.accounting?.cost_usd} reported={app.cost_usd} currency /></td>
                      <td className="text-right tabular-nums">{count(app.requests)}</td>
-                   </tr>)}</tbody></table> : <p className="text-sm text-muted-foreground">No originating app recorded for this usage.</p>}
-                   <p className="mb-2 mt-5 text-sm font-medium">Platform API keys</p>
-                   <p className="mb-2 text-xs text-muted-foreground">No recorded API key can mean an OIDC-authenticated request or missing key attribution in older records.</p>
+                   </tr>)}</tbody></table> : <p className="text-sm text-muted-foreground">{t("noAppUsage")}</p>}
+                   <p className="mb-2 mt-5 text-sm font-medium">{t("keys")}</p>
+                   <p className="mb-2 text-xs text-muted-foreground">{t("noKeyHelp")}</p>
                   {person.credentials.length ? <table className="table w-full text-left text-sm"><thead><tr>
-                    <th>API key</th><th className="text-right">Tokens</th><th className="text-right">Cost (USD)</th><th className="text-right">{callsLabel}</th>
+                    <th>{t("key")}</th><th className="text-right">{t("tokens")}</th><th className="text-right">{t("cost")}</th><th className="text-right">{callsLabel}</th>
                   </tr></thead><tbody>{person.credentials.map((key) => <tr key={JSON.stringify([key.id, key.kind])}>
-                    <td className="break-all">{key.id ? sourceLabel(key) : "No recorded API key"}{key.id && key.name && <span className="ml-2 text-xs text-muted-foreground">{key.id}</span>}</td>
+                    <td className="break-all">{key.id ? sourceLabel(key) : t("noKey")}{key.id && key.name && <span className="ml-2 text-xs text-muted-foreground">{key.id}</span>}</td>
                     <td className="text-right tabular-nums"><AccountingValue metric={key.accounting?.tokens} reported={key.total_tokens} /></td>
                     <td className="text-right tabular-nums"><AccountingValue metric={key.accounting?.cost_usd} reported={key.cost_usd} currency /></td>
                     <td className="text-right tabular-nums">{count(key.requests)}</td>
-                  </tr>)}</tbody></table> : <p className="text-sm text-muted-foreground">No API key recorded for this usage.</p>}
+                  </tr>)}</tbody></table> : <p className="text-sm text-muted-foreground">{t("noKeyUsage")}</p>}
                 </td></tr>}</Fragment>;
-              })}{ranked.length === 0 && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">No usage in this range.</td></tr>}</tbody>
+              })}{ranked.length === 0 && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{t("empty")}</td></tr>}</tbody>
             </table></div>
-            {visiblePeople.length < ranked.length && <button type="button" className="btn btn-outline mt-4" onClick={() => { setPersonLimit((limit) => limit + 20); }}>Show 20 more people or accounts ({count(visiblePeople.length)} of {count(ranked.length)} shown)</button>}
+            {visiblePeople.length < ranked.length && <button type="button" className="btn btn-outline mt-4" onClick={() => { setPersonLimit((limit) => limit + 20); }}>{t("more", { visible: visiblePeople.length, total: ranked.length })}</button>}
           </section>
-          <section className={panel} aria-label="Usage per app">
+          <section className={panel} aria-label={t("perApp")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">Usage per app</h2>
-              <label className="text-xs text-muted-foreground">Rank by{" "}<select className={control} value={originMetric} onChange={(event) => { setOriginMetric(event.target.value as PersonMetric); }}>
-                <option value="total_tokens" disabled={kind === "mcp"}>Reported tokens</option><option value="cost_usd">Reported USD</option><option value="requests">{callsLabel}</option>
+              <h2 className="text-xl font-semibold">{t("perApp")}</h2>
+              <label className="text-xs text-muted-foreground">{t("rankBy")} {" "}<select className={control} value={originMetric} onChange={(event) => { setOriginMetric(event.target.value as PersonMetric); }}>
+                <option value="total_tokens" disabled={kind === "mcp"}>{t("reportedTokens")}</option><option value="cost_usd">{t("reportedCost")}</option><option value="requests">{callsLabel}</option>
               </select></label>
             </div>
-            <p className="mt-2 text-sm text-muted-foreground">Verified originating app when recorded; otherwise the platform API key name and ID. Each record appears once.</p>
+            <p className="mt-2 text-sm text-muted-foreground">{t("appHelp")}</p>
             <div className="mt-5 overflow-x-auto"><table className="table w-full min-w-[640px] text-left text-sm">
               <thead className="border-b border-border text-xs uppercase text-muted-foreground"><tr>
-                <th className="py-3 pr-4">App or API key</th><th className="px-3 text-right">Tokens</th><th className="px-3 text-right">Cost (USD)</th><th className="pl-3 text-right">{callsLabel}</th>
+                <th className="py-3 pr-4">{t("appOrKey")}</th><th className="px-3 text-right">{t("tokens")}</th><th className="px-3 text-right">{t("cost")}</th><th className="pl-3 text-right">{callsLabel}</th>
               </tr></thead><tbody>{origins.map((origin) => <tr key={JSON.stringify([origin.id, origin.kind])} className="border-b border-border/70 last:border-0">
-                <td className="max-w-xs py-3 pr-4 font-medium"><span className="break-all">{origin.kind === "app" ? sourceLabel(origin) : origin.id ? origin.name ?? "API key name unavailable" : "No recorded app or API key"}</span>
+                <td className="max-w-xs py-3 pr-4 font-medium"><span className="break-all">{origin.kind === "app" ? sourceLabel(origin) : origin.id ? origin.name ?? t("keyUnknown") : t("noSource")}</span>
                   {origin.kind !== "app" && origin.id && <span className="ml-2 break-all text-xs font-normal text-muted-foreground">(ID: {origin.id})</span>}
                   <div className="mt-2 h-1.5 rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: usageBarWidth(origin[originMetric], maxOriginMetric) }} /></div>
                 </td>
                 <td className="px-3 text-right tabular-nums"><AccountingValue metric={origin.accounting?.tokens} reported={origin.total_tokens} /></td>
                 <td className="px-3 text-right tabular-nums"><AccountingValue metric={origin.accounting?.cost_usd} reported={origin.cost_usd} currency /></td>
                 <td className="pl-3 text-right tabular-nums">{count(origin.requests)}</td>
-              </tr>)}{origins.length === 0 && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">No usage in this range.</td></tr>}</tbody>
+              </tr>)}{origins.length === 0 && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{t("empty")}</td></tr>}</tbody>
             </table></div>
           </section>
-          <section className={panel} aria-label={kind === "mcp" ? "Usage by server / tool" : "Usage by model"}>
+          <section className={panel} aria-label={kind === "mcp" ? t("byServer") : t("byModel")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">{kind === "mcp" ? "Usage per server / tool" : "Usage per model"}</h2>
-              <label className="text-xs text-muted-foreground">Rank by{" "}
+              <h2 className="text-xl font-semibold">{kind === "mcp" ? t("perServer") : t("perModel")}</h2>
+              <label className="text-xs text-muted-foreground">{t("rankBy")} {" "}
                 <select className={control} value={modelMetric}
                   onChange={(event) => { setModelMetric(event.target.value as PersonMetric); }}>
-                  <option value="total_tokens" disabled={kind === "mcp"}>Reported tokens</option><option value="cost_usd">Reported USD</option>
+                  <option value="total_tokens" disabled={kind === "mcp"}>{t("reportedTokens")}</option><option value="cost_usd">{t("reportedCost")}</option>
                   <option value="requests">{callsLabel}</option>
                 </select>
               </label>
@@ -394,14 +398,14 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
             <div className="mt-5 overflow-x-auto">
               <table className="table w-full min-w-[640px] text-left text-sm">
                 <thead className="border-b border-border text-xs uppercase text-muted-foreground">
-                  <tr><th className="py-3 pr-4">{kind === "mcp" ? "Server / tool" : "Model"}</th><th className="px-3 text-right">Tokens</th>
-                    <th className="px-3 text-right">Cost (USD)</th><th className="pl-3 text-right">{callsLabel}</th></tr>
+                  <tr><th className="py-3 pr-4">{kind === "mcp" ? t("server") : t("model")}</th><th className="px-3 text-right">{t("tokens")}</th>
+                    <th className="px-3 text-right">{t("cost")}</th><th className="pl-3 text-right">{callsLabel}</th></tr>
                 </thead>
                 <tbody>
                   {rankedModels.map((model) => (
                     <tr key={model.model ?? "unknown"} className="border-b border-border/70 last:border-0">
                       <td className="max-w-xs py-3 pr-4 font-medium">
-                        <span className="break-all">{model.model ?? "Unknown model"}</span>
+                        <span className="break-all">{model.model ?? t("unknownModel")}</span>
                         <div className="mt-2 h-1.5 rounded-full bg-muted">
                           <div className="h-full rounded-full bg-primary"
                             style={{ width: usageBarWidth(model[modelMetric], maxModelMetric) }} />
@@ -413,37 +417,37 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                     </tr>
                   ))}
                   {summary.models.length === 0 && (
-                    <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">No usage in this range.</td></tr>
+                    <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{t("empty")}</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
           </section>
 
-          <section className={panel} aria-label="Usage trend">
+          <section className={panel} aria-label={t("trend")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">Reported usage trend</h2>
-              <label className="text-xs text-muted-foreground">Show{" "}
+              <h2 className="text-xl font-semibold">{t("reportedTrend")}</h2>
+              <label className="text-xs text-muted-foreground">{t("show")} {" "}
                 <select className={control} value={trendMetric}
                   onChange={(event) => { setTrendMetric(event.target.value as PersonMetric); }}>
-                  <option value="total_tokens" disabled={kind === "mcp"}>Reported tokens</option><option value="cost_usd">Reported USD</option>
+                  <option value="total_tokens" disabled={kind === "mcp"}>{t("reportedTokens")}</option><option value="cost_usd">{t("reportedCost")}</option>
                   <option value="requests">{callsLabel}</option>
                 </select>
               </label>
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">Bars show reported sums only. Missing usage can produce an empty bar; it does not mean zero actual usage or free service.</p>
+            <p className="mt-2 text-xs text-muted-foreground">{t("bars")}</p>
             {summary.models.length === 0 ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">No usage in this range.</p>
+              <p className="py-12 text-center text-sm text-muted-foreground">{t("empty")}</p>
             ) : (
               <div className="mt-4 h-64 w-full min-w-0 sm:h-72"
-                aria-label={`Daily ${trendMetric === "cost_usd" ? "USD" : trendMetric === "requests" ? "requests" : "tokens"} by requested model`}>
+                aria-label={t(kind === "mcp" ? "chartTools" : "chartModels", { metric: trendMetric === "cost_usd" ? "USD" : trendMetric === "requests" ? callsLabel : t("tokens") })}>
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart data={trend} accessibilityLayer margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                      <CartesianGrid vertical={false} stroke="var(--border-color)" />
                     <XAxis dataKey="date" tickFormatter={dayLabel} minTickGap={32}
                       tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} />
                     <YAxis width={65} allowDecimals={trendMetric === "cost_usd"}
-                      tickFormatter={(value: number) => new Intl.NumberFormat("en-US", {
+                      tickFormatter={(value: number) => new Intl.NumberFormat(locale, {
                         notation: "compact", maximumFractionDigits: trendMetric === "cost_usd" ? 4 : trendMetric === "requests" ? 0 : 1,
                         ...(trendMetric === "cost_usd" ? { style: "currency", currency: "USD" } : {}),
                       }).format(value)} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
@@ -455,7 +459,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                       formatter={(value, name) => [trendMetric === "cost_usd" ? dollars(Number(value)) : count(Number(value)), String(name)]}
                     />
                     {summary.models.map((model, index) => (
-                      <Bar key={JSON.stringify(model.model)} name={model.model ?? "Unknown model"}
+                      <Bar key={JSON.stringify(model.model)} name={model.model ?? t("unknownModel")}
                         dataKey={`model${String(index)}`} stackId="usage" fill={colors.get(model.model)}
                         stroke="var(--card)" strokeWidth={1}
                         maxBarSize={36} isAnimationActive={false}
@@ -468,13 +472,13 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
               </div>
             )}
           </section>
-          <section className={panel} aria-label="Daily usage">
-            <h2 className="text-xl font-semibold">Daily usage</h2>
+          <section className={panel} aria-label={t("daily")}>
+            <h2 className="text-xl font-semibold">{t("daily")}</h2>
             <div className="mt-4 max-h-[32rem] overflow-auto">
                <table className="table w-full min-w-[560px] text-left text-sm">
                  <thead className="sticky top-0 border-b border-border bg-card text-xs uppercase text-muted-foreground">
-                  <tr><th className="py-3">Date</th><th className="px-3 text-right">Tokens</th>
-                    <th className="px-3 text-right">Cost (USD)</th><th className="pl-3 text-right">{callsLabel}</th></tr>
+                  <tr><th className="py-3">{t("date")}</th><th className="px-3 text-right">{t("tokens")}</th>
+                    <th className="px-3 text-right">{t("cost")}</th><th className="pl-3 text-right">{callsLabel}</th></tr>
                 </thead>
                 <tbody>{[...summary.daily].reverse().map((day) => (
                   <tr key={day.date} className="border-b border-border/70 last:border-0">

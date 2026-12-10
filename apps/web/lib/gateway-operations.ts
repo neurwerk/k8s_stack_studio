@@ -28,45 +28,10 @@ const file = { type: "string", format: "binary" };
 const multipart = (properties: Record<string, unknown>, required: string[]) =>
   requestBody("multipart/form-data", properties, required);
 const documentFiles = multipart({ files: { type: "array", items: file, minItems: 1 } }, ["files"]);
-const documentSources = jsonBody({
-  sources: {
-    type: "array",
-    minItems: 1,
-    items: {
-      type: "object",
-      properties: {
-        kind: { type: "string", enum: ["file"] },
-        filename: { type: "string", description: "Original filename, including its extension.", example: "document.pdf" },
-        base64_string: { type: "string", format: "byte" },
-      },
-      required: ["kind", "filename", "base64_string"],
-    },
-  },
-}, ["sources"]);
-const documentSourceLimits = "The gateway accepts inline base64 files only; URLs and remote-storage sources are not accepted. Decoded files are limited to at most 20 MiB per file and 40 MiB total; deployment limits may be lower. The built-in Docling deployment accepts one document per request.";
-const taskId = {
-  name: "task_id", in: "path", required: true,
-  description: "Use the task ID returned by an asynchronous conversion request.",
-  schema: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" },
-};
-
-const doclingOperations: (ApiOperation & { id: string })[] = [
-  { id: "document-file", method: "post", path: "/file", summary: "Convert uploaded files", body: documentFiles },
-  { id: "document-source", method: "post", path: "/source", summary: "Convert base64-encoded files",
-    body: documentSources, description: documentSourceLimits },
-  { id: "document-file-async", method: "post", path: "/file/async", summary: "Queue conversion of uploaded files", body: documentFiles,
-    successDescription: "Conversion task with a task ID for polling and retrieving the result." },
-  { id: "document-source-async", method: "post", path: "/source/async", summary: "Queue conversion of base64-encoded files",
-    body: documentSources, description: documentSourceLimits,
-    successDescription: "Conversion task with a task ID for polling and retrieving the result." },
-  { id: "document-status", method: "get", path: "/status/{task_id}", summary: "Poll conversion status", parameters: [taskId] },
-  { id: "document-result", method: "get", path: "/result/{task_id}", summary: "Retrieve a conversion result", parameters: [taskId] },
-];
-
 export const diarizationProfile = "nemotron-diarization-stream-v1";
 
 export function nativeOperations(
-  path: string, destination: GatewayDestination, profiles: GatewayProfile[],
+  path: string, destination: GatewayDestination, profiles: GatewayProfile[], t: (key: string) => string,
 ): { http: ApiOperation[]; websocket: boolean } | null {
   function operation(profileId: string, id: string) {
     return profiles.find((profile) => profile.id === profileId && destination.profile_ids.includes(profile.id))
@@ -86,43 +51,78 @@ export function nativeOperations(
   const model = { type: "string", enum: [destination.id], default: destination.id };
   if (path.endsWith("/audio/transcriptions")) {
     add("openai-audio-transcriptions-v1", "audio-transcriptions", {
-      method: "post", path: "", summary: "Transcribe audio with Whisper",
+      method: "post", path: "", summary: t("transcribe"),
       body: multipart({ file, model }, ["file", "model"]),
-      successDescription: "Transcription in the requested response format.",
+      successDescription: t("transcription"),
     });
   } else if (path.endsWith("/audio/speech")) {
     add("openai-audio-speech-v1", "audio-speech", {
       method: "post", path: "",
-      summary: destination.profile_ids.includes("kokoro-audio-voices-v1") ? "Generate speech with Kokoro" : "Generate speech",
+      summary: destination.profile_ids.includes("kokoro-audio-voices-v1") ? t("kokoro") : t("speech"),
       body: jsonBody({
         model, input: { type: "string" },
-        voice: { type: "string", description: "Choose an available voice from the assigned runtime." },
+        voice: { type: "string", description: t("voice") },
       }, ["model", "input", "voice"]),
-      successDescription: "Generated audio in the requested format.",
+      successDescription: t("audioResult"),
     });
   } else if (path.endsWith("/audio/voices")) {
     add("kokoro-audio-voices-v1", "audio-voices", {
-      method: "get", path: "", summary: "List Kokoro voices",
+      method: "get", path: "", summary: t("voices"),
     });
   } else if (path.endsWith("/audio/speech/timestamps")) {
     add("silero-audio-timestamps-v1", "audio-speech-timestamps", {
-      method: "post", path: "", summary: "Detect speech boundaries with Silero",
-      body: multipart({ file: { ...file, description: "Upload one WAV file." } }, ["file"]),
+      method: "post", path: "", summary: t("boundaries"),
+      body: multipart({ file: { ...file, description: t("wav") } }, ["file"]),
     });
   } else if (/\/models\/[^/]+:extract$/.test(path)) {
     add("gliner-ner-v1", "ner-extract", {
-      method: "post", path: "", summary: "Extract named entities with GLiNER",
+      method: "post", path: "", summary: t("gliner"),
       body: jsonBody({ text: { type: "string" } }, ["text"], { text: "Ada visited Berlin." }),
     });
   } else if (/\/models\/[^/]+:predict$/.test(path)) {
     add("kserve-ner-v1", "ner-predict", {
-      method: "post", path: "", summary: "Predict named entities with KServe",
-      description: "Send only the instances field.",
+      method: "post", path: "", summary: t("kserve"),
+      description: t("instances"),
       body: jsonBody({
         instances: { type: "array", items: { type: "string" }, minItems: 1 },
       }, ["instances"], { instances: ["Ada visited Berlin."] }),
     });
   } else if (path.endsWith("/document")) {
+    const documentSources = jsonBody({
+      sources: {
+        type: "array",
+        minItems: 1,
+        items: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["file"] },
+            filename: { type: "string", description: t("filename"), example: "document.pdf" },
+            base64_string: { type: "string", format: "byte" },
+          },
+          required: ["kind", "filename", "base64_string"],
+        },
+      },
+    }, ["sources"]);
+    const documentSourceLimits = t("docLimits");
+    const taskId = {
+      name: "task_id", in: "path", required: true,
+      description: t("taskId"),
+      schema: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$" },
+    };
+
+    const doclingOperations: (ApiOperation & { id: string })[] = [
+      { id: "document-file", method: "post", path: "/file", summary: t("convertFiles"), body: documentFiles },
+      { id: "document-source", method: "post", path: "/source", summary: t("convertBase"),
+        body: documentSources, description: documentSourceLimits },
+      { id: "document-file-async", method: "post", path: "/file/async", summary: t("queueFiles"), body: documentFiles,
+        successDescription: t("conversionResult") },
+      { id: "document-source-async", method: "post", path: "/source/async", summary: t("queueBase"),
+        body: documentSources, description: documentSourceLimits,
+        successDescription: t("conversionResult") },
+      { id: "document-status", method: "get", path: "/status/{task_id}", summary: t("poll"), parameters: [taskId] },
+      { id: "document-result", method: "get", path: "/result/{task_id}", summary: t("retrieve"), parameters: [taskId] },
+    ];
+
     for (const spec of doclingOperations) add("docling-serve-v1", spec.id, spec);
   } else if (path.endsWith("/audio/diarization/stream")) {
     return { http, websocket: operation(diarizationProfile, "audio-diarization-stream") !== undefined };

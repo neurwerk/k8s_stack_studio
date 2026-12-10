@@ -1,3 +1,4 @@
+import { useTranslations } from "next-intl";
 import type { EntityPolicyEntry } from "@/lib/config-generator";
 
 import { ParamInput } from "./param-input";
@@ -8,6 +9,7 @@ interface OperatorParamsProps {
 }
 
 export function OperatorParams({ entry, onChange }: OperatorParamsProps) {
+  const t = useTranslations("policy");
   if (["pass", "block", "reversible_replace", "redact", "reroute"].includes(entry.action)) return null;
   const setParam = (key: string, value: string) => {
     onChange({ ...entry, params: { ...entry.params, [key]: value } });
@@ -44,11 +46,11 @@ export function OperatorParams({ entry, onChange }: OperatorParamsProps) {
             </select>
           </div>
           <p className="text-[9px] text-muted-foreground/60 -mt-0.5">
-            Salt is derived automatically per rolling window (default 24 h).
+            {t("salt")}
           </p>
         </>
       )}
-      {entry.action === "encrypt" && <p className="text-[9px] text-muted-foreground/60">Uses the engine runtime encryption key; key material is never accepted from Studio.</p>}
+      {entry.action === "encrypt" && <p className="text-[9px] text-muted-foreground/60">{t("encrypt")}</p>}
     </div>
   );
 }

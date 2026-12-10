@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import { fetchLlmActivity } from "@/lib/api/llm-activity";
@@ -8,7 +9,9 @@ import { useVerifiedSession } from "@/lib/auth/session-context";
 import { GatewayClassificationFilters } from "@/components/gateway-filters";
 import { AccountingValue } from "@/components/accounting-value";
 import type { GatewayFilters } from "@/lib/api/gateway-metadata";
-import { billingLabels } from "@/lib/api/gateway-metadata";
+import { useLocale } from "next-intl";
+
+type Translate = ReturnType<typeof useTranslations>;
 
 function pretty(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -19,8 +22,8 @@ function record(value: unknown): Record<string, unknown> | null {
     ? value as Record<string, unknown> : null;
 }
 
-function statusFor(item: Activity): string {
-  return item.type === "TOOL" ? item.status ?? "Not recorded" : item.level ?? "Not recorded";
+function statusFor(item: Activity, t: Translate): string {
+  return item.type === "TOOL" ? item.status ?? t("notRecorded") : item.level ?? t("notRecorded");
 }
 
 function statusColor(status: string): string {
@@ -38,8 +41,8 @@ function roleColor(role: string): string {
   return "badge-outline";
 }
 
-function resultPreview(raw: string | null): string {
-  if (!raw) return "Not recorded";
+function resultPreview(t: Translate, raw: string | null): string {
+  if (!raw) return t("notRecorded");
   let value: unknown = raw;
   try {
     value = JSON.parse(raw) as unknown;
@@ -56,21 +59,21 @@ function resultPreview(raw: string | null): string {
   value = content === "" || content == null
     ? envelope?.tool_calls ?? message?.tool_calls ?? value : content;
   const text = pretty(value).replace(/\s+/g, " ").trim();
-  return text.length > 180 ? `${text.slice(0, 180)}…` : text || "No content recorded";
+  return text.length > 180 ? `${text.slice(0, 180)}…` : text || t("noContent");
 }
 
-function payloadFields(fields: Record<string, unknown>, omit: string[] = []): React.ReactNode {
+function payloadFields(t: Translate, fields: Record<string, unknown>, omit: string[] = []): React.ReactNode {
   const labels: Record<string, string> = {
-    tools: "Available tools", tool_calls: "Tool calls requested",
-    tool_choice: "Tool selection", parallel_tool_calls: "Parallel tool calls allowed",
-    functions: "Available functions (legacy)", function_call: "Function selection (legacy)",
-    toolConfig: "Tool configuration",
+    tools: t("tools"), tool_calls: t("toolCalls"),
+    tool_choice: t("selection"), parallel_tool_calls: t("parallel"),
+    functions: t("functions"), function_call: t("fnSelection"),
+    toolConfig: t("toolConfig"),
   };
   return Object.entries(fields).filter(([key, value]) => !omit.includes(key) && value !== null).map(([key, value]) => (
     <div key={key} className="min-w-0">
       <h3 className="mb-2 text-xs font-semibold">{labels[key] ?? key}</h3>
       {Array.isArray(value) && value.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{key === "tools" ? "No tools provided in this field." : key === "tool_calls" ? "No tool calls returned." : "Empty list."}</p>
+        <p className="text-sm text-muted-foreground">{key === "tools" ? t("noTools") : key === "tool_calls" ? t("noCalls") : t("empty")}</p>
       ) : (
         <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--code-background)] p-3 font-mono text-xs leading-relaxed text-[var(--code-foreground)]">{pretty(value)}</pre>
       )}
@@ -78,9 +81,9 @@ function payloadFields(fields: Record<string, unknown>, omit: string[] = []): Re
   ));
 }
 
-function recordedContent(raw: string | null, label: string, full: boolean, model?: "input" | "output"): React.ReactNode {
+function recordedContent(t: Translate, raw: string | null, label: string, full: boolean, model?: "input" | "output"): React.ReactNode {
   if (raw === null || raw === "") {
-    return <p className="text-sm text-muted-foreground">{label} was not recorded.</p>;
+    return <p className="text-sm text-muted-foreground">{t("missingField", { label })}</p>;
   }
   let value: unknown = raw;
   try {
@@ -106,20 +109,20 @@ function recordedContent(raw: string | null, label: string, full: boolean, model
             return (
               <li key={index} className="rounded-md border border-border bg-card p-3">
                 <span className={`badge badge-sm mb-2 font-medium ${roleColor(typeof item?.role === "string" ? item.role : "")}`}>
-                  {typeof item?.role === "string" ? item.role : `Message ${String(index + 1)}`}
+                  {typeof item?.role === "string" ? item.role : t("message", { index: index + 1 })}
                 </span>
                 {(!item || item.content != null) && (
                   <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--code-background)] p-3 font-mono text-xs leading-relaxed text-[var(--code-foreground)]">{pretty(item ? item.content : message)}</pre>
                 )}
-                {item && <div className="mt-3 space-y-3">{payloadFields(item, ["role", "content"])}</div>}
+                {item && <div className="mt-3 space-y-3">{payloadFields(t, item, ["role", "content"])}</div>}
               </li>
             );
           })}
         </ol>
       )}
-      {Array.isArray(fields.messages) && payloadFields(fields, ["messages"])}
+      {Array.isArray(fields.messages) && payloadFields(t, fields, ["messages"])}
       {model && !toolContextRecorded && (
-        <p className="text-sm text-muted-foreground">{model === "input" ? "Available tools were not recorded." : "Tool calls were not recorded."}</p>
+        <p className="text-sm text-muted-foreground">{model === "input" ? t("missingTools") : t("missingCalls")}</p>
       )}
       {(messages === null || (messages.length === 0 && !Array.isArray(fields.messages))) && (
         <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--code-background)] p-3 font-mono text-xs leading-relaxed text-[var(--code-foreground)]">{pretty(value)}</pre>
@@ -129,14 +132,18 @@ function recordedContent(raw: string | null, label: string, full: boolean, model
 }
 
 export default function LlmActivityPage() {
+  const t = useTranslations("activity");
   const session = useVerifiedSession();
   if (!session.llm_logs_available) {
-    return <p className="p-6 text-sm text-muted-foreground">LLM activity is not enabled.</p>;
+    return <p className="p-6 text-sm text-muted-foreground">{t("disabled")}</p>;
   }
   return <ActivityView key={session.subject} />;
 }
 
 function ActivityView() {
+  const t = useTranslations("activity");
+  const billing = useTranslations("gatewayFilters");
+  const locale = useLocale();
   const [query, setQuery] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -203,7 +210,7 @@ function ActivityView() {
         } : null);
       }
     } catch {
-      if (requestNumber.current === current) setError("Unable to load activity. Please try again.");
+      if (requestNumber.current === current) setError("failed");
     } finally {
       if (requestNumber.current === current) setLoading(false);
     }
@@ -221,7 +228,7 @@ function ActivityView() {
         }
       })
       .catch(() => {
-        if (requestNumber.current === current) setError("Unable to load activity. Please try again.");
+        if (requestNumber.current === current) setError("failed");
       })
       .finally(() => {
         if (requestNumber.current === current) setLoading(false);
@@ -232,50 +239,47 @@ function ActivityView() {
   return (
     <div className="mx-auto max-w-[1600px] p-4 sm:p-6">
       <div className="mb-6 flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">LLM &amp; MCP logs</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
         <span className="text-sm text-muted-foreground">
-          {loading ? "Loading…" : `${String(items.length)} ${items.length === 1 ? "entry" : "entries"}`}
+          {loading ? t("loading") : t("entries", { count: items.length })}
         </span>
       </div>
       <p className="mb-4 text-sm text-muted-foreground">
-        Browse your LLM exchanges and MCP calls, ten entries at a time. Text searches show only
-        the ten most recent matches. Result previews show recorded
-        responses; matching session IDs share a text color. Expand a row for recorded details.
-        Generic application activity is unavailable until a supported producer exists. These records are not a complete conversation or retry history.
+        {t("intro")}
       </p>
       <form
         className="card mb-4 space-y-3 border border-border bg-card p-4 sm:p-6"
         onSubmit={(event) => {
           event.preventDefault();
           if (Boolean(start) !== Boolean(end)) {
-            setError("Set both From and To, or leave both blank.");
+            setError("both");
             return;
           }
           try {
             const from = start ? new Date(start).toISOString() : undefined;
             const to = end ? new Date(end).toISOString() : undefined;
             if (from && to && Date.parse(from) >= Date.parse(to)) {
-              setError("From must be before To.");
+              setError("order");
               return;
             }
             void search({ ...gatewayFilters, q: query.trim(), type, start: from, end: to });
           } catch {
-            setError("Enter a valid time range.");
+            setError("invalid");
           }
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(16rem,2fr)_minmax(10rem,1fr)]">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Query
+            {t("query")}
             <input className="input input-bordered w-full bg-base-100 text-sm" type="search"
-              maxLength={200} placeholder="Model content or MCP query…" value={query}
+              maxLength={200} placeholder={t("queryHint")} value={query}
               onChange={(event) => { resetResults(); setQuery(event.target.value); }} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Activity type
+            {t("activityType")}
             <select className="select select-bordered w-full bg-base-100 text-sm" value={type}
               onChange={(event) => { resetResults(); setType(event.target.value as ActivityType); }}>
-              <option value="all">LLM and MCP</option>
+              <option value="all">{t("bothTypes")}</option>
               <option value="llm">LLM</option>
               <option value="mcp">MCP</option>
             </select>
@@ -284,21 +288,21 @@ function ActivityView() {
         <GatewayClassificationFilters value={gatewayFilters} onChange={(value) => { resetResults(); setGatewayFilters(value); }} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,18rem)_minmax(14rem,18rem)_auto]">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            From (local time)
+            {t("from")}
             <input className="input input-bordered w-full bg-base-100 text-sm" type="datetime-local"
               value={start} onChange={(event) => { resetResults(); setStart(event.target.value); }} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            To (local time)
+            {t("to")}
             <input className="input input-bordered w-full bg-base-100 text-sm" type="datetime-local"
               value={end} onChange={(event) => { resetResults(); setEnd(event.target.value); }} />
           </label>
-          <button className="btn btn-primary w-fit self-end justify-self-start" type="submit" disabled={loading}>Search</button>
+          <button className="btn btn-primary w-fit self-end justify-self-start" type="submit" disabled={loading}>{t("search")}</button>
         </div>
-        <p className="text-xs text-muted-foreground">Time range: up to 90 days. Blank dates search the last 90 days. Text search matches model input/output and recorded MCP queries, limited to ten results. Clear the query to browse more entries.</p>
+        <p className="text-xs text-muted-foreground">{t("timeHelp")}</p>
       </form>
 
-      {error && <p role="alert" className="alert alert-error mb-4 text-sm">{error}</p>}
+      {error && <p role="alert" className="alert alert-error mb-4 text-sm">{t(error)}</p>}
       <div className="@container overflow-x-auto rounded-lg border border-border bg-card">
         <table className="table w-full min-w-[1280px] table-fixed text-left text-sm">
           <colgroup>
@@ -313,25 +317,25 @@ function ActivityView() {
           </colgroup>
           <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
             <tr>
-              <th className="px-3 py-2">Timestamp (local time)</th>
-              <th className="px-3 py-2">Type</th>
-              <th className="px-3 py-2">Billing</th>
-              <th className="px-3 py-2">Session ID</th>
-              <th className="px-3 py-2">Model / server</th>
-              <th className="px-3 py-2 text-right">Tokens</th>
-              <th className="px-3 py-2 text-right">Cost (USD)</th>
-              <th className="px-3 py-2">Result</th>
+              <th className="px-3 py-2">{t("timestampLocal")}</th>
+              <th className="px-3 py-2">{t("type")}</th>
+              <th className="px-3 py-2">{t("billing")}</th>
+              <th className="px-3 py-2">{t("session")}</th>
+              <th className="px-3 py-2">{t("modelServer")}</th>
+              <th className="px-3 py-2 text-right">{t("tokens")}</th>
+              <th className="px-3 py-2 text-right">{t("cost")}</th>
+              <th className="px-3 py-2">{t("result")}</th>
             </tr>
           </thead>
           <tbody>
             {items.map((item) => {
               const expanded = expandedRows.has(item.id);
               const fullPayload = fullPayloadRows.has(item.id);
-              const status = statusFor(item);
+              const status = statusFor(item, t);
               const activityName = item.type === "TOOL"
                 ? `${item.server ? `${item.server} - ` : ""}${item.tool}`
-                : item.model ?? item.name ?? "LLM request";
-              const preview = resultPreview(item.type === "TOOL" ? item.result : item.output);
+                : item.model ?? item.name ?? t("llmRequest");
+              const preview = resultPreview(t, item.type === "TOOL" ? item.result : item.output);
               const isError = item.type === "TOOL"
                 ? item.status === "Error"
                 : item.level === "ERROR" || item.level === "FATAL";
@@ -340,7 +344,7 @@ function ActivityView() {
                   <tr onClick={() => { toggleRow(item.id); }}
                     className={`cursor-pointer hover:bg-muted/50 ${expanded ? "bg-muted/30" : "border-b border-border"}`}>
                     <td className="whitespace-nowrap px-3 py-1.5 align-top font-mono text-xs text-muted-foreground" title={item.startTime}>
-                      {new Date(item.startTime).toLocaleString()}
+                      {new Date(item.startTime).toLocaleString(locale)}
                     </td>
                     <td className="px-3 py-1.5 align-top text-xs">
                       <span className={`badge badge-sm font-medium ${item.type === "TOOL" ? "badge-secondary" : "badge-primary"}`}>
@@ -349,14 +353,14 @@ function ActivityView() {
                     </td>
                     <td className="whitespace-nowrap px-3 py-1.5 align-top text-xs text-muted-foreground">
                       {item.gateway && item.gateway.billing_classification !== "unknown" &&
-                        billingLabels[item.gateway.billing_classification]}
+                        billing(item.gateway.billing_classification)}
                     </td>
                     <td className="truncate px-3 py-1.5 align-top font-mono text-xs" title={item.sessionId ?? undefined}>
                       {item.sessionId ? (
                         <span className="font-semibold" style={{ color: sessionColors.get(item.sessionId) }}>
                           {item.sessionId.length > 16 ? `${item.sessionId.slice(0, 16)}…` : item.sessionId}
                         </span>
-                      ) : <span className="text-muted-foreground">Not recorded</span>}
+                      ) : <span className="text-muted-foreground">{t("notRecorded")}</span>}
                     </td>
                     <td className="truncate px-3 py-1.5 align-top font-mono text-xs" title={activityName}>
                       {activityName}
@@ -365,10 +369,10 @@ function ActivityView() {
                     <td className="px-3 py-1.5 text-right align-top font-mono text-xs tabular-nums"><AccountingValue metric={item.accounting?.cost_usd} reported={item.costUsd ?? 0} currency /></td>
                     <td className="px-3 py-1.5 align-top font-mono text-xs">
                       <button type="button" aria-expanded={expanded}
-                        aria-label={`${expanded ? "Hide" : "Show"} details for ${activityName}`}
+                        aria-label={t(expanded ? "hideDetails" : "showDetails", { name: activityName })}
                         onClick={(event) => { event.stopPropagation(); toggleRow(item.id); }}
                         className="flex w-full items-center gap-2 rounded text-left text-foreground hover:text-primary">
-                        {isError && <span className="badge badge-error badge-sm shrink-0 font-medium">Error</span>}
+                        {isError && <span className="badge badge-error badge-sm shrink-0 font-medium">{t("error")}</span>}
                         <span className="min-w-0 flex-1 truncate" title={preview}>{preview}</span>
                         {expanded ? <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
@@ -381,36 +385,36 @@ function ActivityView() {
                         <div className="sticky left-3 w-[calc(100cqw-1.5rem)] rounded-md border border-border bg-background p-4">
                           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                             <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2 xl:grid-cols-3">
-                              <div><span className="font-medium text-foreground">Timestamp:</span> {item.startTime}</div>
-                              <div className="break-all"><span className="font-medium text-foreground">{item.type === "TOOL" ? "Tool:" : "Model:"}</span> {item.type === "TOOL" ? item.tool : item.model ?? "—"}</div>
-                              <div className="break-all"><span className="font-medium text-foreground">Session ID:</span>{" "}
-                                {item.sessionId ? <span className="font-mono font-semibold" style={{ color: sessionColors.get(item.sessionId) }}>{item.sessionId}</span> : "Not recorded"}
+                              <div><span className="font-medium text-foreground">{t("timestamp")}</span> {item.startTime}</div>
+                              <div className="break-all"><span className="font-medium text-foreground">{item.type === "TOOL" ? t("tool") : t("model")}</span> {item.type === "TOOL" ? item.tool : item.model ?? "—"}</div>
+                              <div className="break-all"><span className="font-medium text-foreground">{t("sessionId")}</span>{" "}
+                                {item.sessionId ? <span className="font-mono font-semibold" style={{ color: sessionColors.get(item.sessionId) }}>{item.sessionId}</span> : t("notRecorded")}
                               </div>
-                              <div><span className="font-medium text-foreground">Request time:</span>{" "}
-                                {item.durationMs === null ? "Not recorded" : `${String(item.durationMs)} ms`}
+                              <div><span className="font-medium text-foreground">{t("requestTime")}</span>{" "}
+                                {item.durationMs === null ? t("notRecorded") : `${String(item.durationMs)} ms`}
                               </div>
                               {item.type === "TOOL" && item.status && item.status !== "Completed" && (
-                                <div><span className="font-medium text-foreground">Outcome:</span>{" "}
-                                  <span className={`badge badge-sm font-medium ${statusColor(status)}`}>{status}</span>
+                                <div><span className="font-medium text-foreground">{t("outcome")}</span>{" "}
+                                  <span className={`badge badge-sm font-medium ${statusColor(status)}`}>{status === "Error" ? t("error") : status}</span>
                                 </div>
                               )}
                             </div>
                             <button type="button" aria-pressed={fullPayload}
                               onClick={() => { toggleFullPayload(item.id); }}
                               className="btn btn-outline btn-xs">
-                              {fullPayload ? "Message view" : "Recorded payload"}
+                              {fullPayload ? t("messageView") : t("payload")}
                             </button>
                           </div>
                           {fullPayload && (
                             <p className="mb-3 text-xs text-muted-foreground">
-                              This is the observation recorded by Langfuse, not the original HTTP wire request.
+                              {t("observed")}
                             </p>
                           )}
                           <div className="min-w-0">
-                            <section className="min-w-0 rounded-lg border border-border bg-card p-4" aria-label={item.type === "TOOL" ? "Tool parameters" : "Sent to the model"}>
-                              <h2 className="mb-3 text-sm font-semibold">{item.type === "TOOL" ? "Parameters sent to tool" : "Sent to model"}</h2>
-                              {recordedContent(item.type === "TOOL" ? item.parameters : item.input,
-                                item.type === "TOOL" ? "Parameters" : "Input", fullPayload, item.type === "TOOL" ? undefined : "input")}
+                            <section className="min-w-0 rounded-lg border border-border bg-card p-4" aria-label={item.type === "TOOL" ? t("params") : t("sent")}>
+                              <h2 className="mb-3 text-sm font-semibold">{item.type === "TOOL" ? t("sentParams") : t("sentModel")}</h2>
+                              {recordedContent(t, item.type === "TOOL" ? item.parameters : item.input,
+                                item.type === "TOOL" ? t("parameters") : t("input"), fullPayload, item.type === "TOOL" ? undefined : "input")}
                             </section>
                             <div className="flex items-center gap-3 py-2 text-primary" aria-hidden="true">
                               <span className="h-px flex-1 bg-border" />
@@ -419,19 +423,19 @@ function ActivityView() {
                               </span>
                               <span className="h-px flex-1 bg-border" />
                             </div>
-                            <section className="min-w-0 rounded-lg border border-border bg-card p-4" aria-label={item.type === "TOOL" ? "Tool result" : "Received from the model"}>
-                              <h2 className="mb-3 text-sm font-semibold">{item.type === "TOOL" ? "Result from tool" : "Received from model"}</h2>
-                              {recordedContent(item.type === "TOOL" ? item.result : item.output,
-                                item.type === "TOOL" ? "Result" : "Output", fullPayload, item.type === "TOOL" ? undefined : "output")}
+                            <section className="min-w-0 rounded-lg border border-border bg-card p-4" aria-label={item.type === "TOOL" ? t("toolResult") : t("received")}>
+                              <h2 className="mb-3 text-sm font-semibold">{item.type === "TOOL" ? t("fromTool") : t("fromModel")}</h2>
+                              {recordedContent(t, item.type === "TOOL" ? item.result : item.output,
+                                item.type === "TOOL" ? t("result") : t("output"), fullPayload, item.type === "TOOL" ? undefined : "output")}
                             </section>
                           </div>
-                          <section aria-label="Recorded metadata" className="mt-4 min-w-0 rounded-lg border border-border bg-card p-4">
-                            <h2 className="text-sm font-semibold">Selected observation metadata</h2>
+                          <section aria-label={t("metadata")} className="mt-4 min-w-0 rounded-lg border border-border bg-card p-4">
+                            <h2 className="text-sm font-semibold">{t("selected")}</h2>
                             <p className="mb-3 mt-1 text-xs text-muted-foreground">
-                              Context for the whole log entry, including recorded HTTP details.
+                              {t("context")}
                             </p>
                             {Object.keys(item.metadata).length === 0 ? (
-                              <p className="text-sm text-muted-foreground">No metadata recorded.</p>
+                              <p className="text-sm text-muted-foreground">{t("noMeta")}</p>
                             ) : fullPayload ? (
                               <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--code-background)] p-3 font-mono text-xs leading-relaxed text-[var(--code-foreground)]">{JSON.stringify(item.metadata, null, 2)}</pre>
                             ) : (
@@ -454,17 +458,17 @@ function ActivityView() {
             })}
             {!loading && items.length === 0 && (
               <tr><td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">
-                {error ? "Activity could not be loaded." : "No recorded activity matches these filters."}
+                {error ? t("loadError") : t("noMatches")}
               </td></tr>
             )}
-            {loading && <tr><td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">Loading activity…</td></tr>}
+            {loading && <tr><td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">{t("loadingActivity")}</td></tr>}
           </tbody>
         </table>
       </div>
       {nextPage && (
         <button className="btn btn-outline mt-4" type="button" disabled={loading}
           onClick={() => { void search(nextPage, true); }}>
-          {loading ? "Loading…" : "Load more"}
+          {loading ? t("loading") : t("more")}
         </button>
       )}
     </div>

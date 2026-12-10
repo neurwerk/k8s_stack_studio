@@ -1,6 +1,8 @@
+import { useTranslations } from "next-intl";
 import type { KeycloakUser } from "@/lib/api/admin";
 
 export function UserStatus({ user }: { user: KeycloakUser }) {
+  const t = useTranslations("profile");
   const enabled = user.enabled === true;
   const disabled = user.enabled === false;
   return (
@@ -8,18 +10,18 @@ export function UserStatus({ user }: { user: KeycloakUser }) {
       <span
         className={`badge badge-sm font-medium ${enabled ? "badge-success badge-outline" : disabled ? "badge-error badge-outline" : "badge-ghost"}`}
       >
-        {enabled ? "Enabled" : disabled ? "Disabled" : "Account status unknown"}
+        {enabled ? t("enabled") : disabled ? t("disabled") : t("unknownStatus")}
       </span>
       <span
         className={`badge badge-sm font-medium ${user.email?.trim() && user.emailVerified === false ? "badge-warning badge-outline" : "badge-ghost"}`}
       >
         {!user.email?.trim()
-          ? "No email"
+          ? t("noEmail")
           : user.emailVerified === true
-            ? "Email verified"
+            ? t("verified")
             : user.emailVerified === false
-              ? "Email unverified"
-              : "Email verification unknown"}
+              ? t("unverified")
+              : t("unknownEmail")}
       </span>
     </div>
   );

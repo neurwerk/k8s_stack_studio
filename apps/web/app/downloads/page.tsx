@@ -1,15 +1,20 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { fetchDownloads } from "@/lib/api/downloads";
 import type { DownloadEntry } from "@/lib/api/downloads";
 import { useVerifiedSession } from "@/lib/auth/session-context";
 
-const emptyCatalog = (
-  <p className="text-sm text-muted-foreground">No downloads are configured for this Studio.</p>
-);
+function EmptyCatalog() {
+  const t = useTranslations("downloads");
+  return (
+  <p className="text-sm text-muted-foreground">{t("none")}</p>
+  );
+}
 
 function DownloadList() {
+  const t = useTranslations("downloads");
   const [catalog, setCatalog] = useState<Record<string, DownloadEntry> | "loading" | "error">("loading");
 
   useEffect(() => {
@@ -23,13 +28,13 @@ function DownloadList() {
   }, []);
 
   if (catalog === "loading") {
-    return <p role="status" className="text-sm text-muted-foreground">Loading downloads…</p>;
+    return <p role="status" className="text-sm text-muted-foreground">{t("loading")}</p>;
   }
   if (catalog === "error") {
-    return <p role="alert" className="alert alert-error">Couldn’t load downloads. Refresh the page to try again.</p>;
+    return <p role="alert" className="alert alert-error">{t("failed")}</p>;
   }
   const entries = Object.entries(catalog);
-  if (!entries.length) return emptyCatalog;
+  if (!entries.length) return <EmptyCatalog />;
 
   return entries.map(([id, entry]) => (
     <section key={id} aria-labelledby={`title-${id}`} className="card gap-4 border border-border bg-card p-4 sm:p-6">
@@ -44,14 +49,15 @@ function DownloadList() {
 }
 
 export default function DownloadsPage() {
+  const t = useTranslations("downloads");
   const available = useVerifiedSession().downloads_available;
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
       <header className="space-y-1">
-        <h1 className="text-3xl font-semibold tracking-tight">Downloads</h1>
-        <p className="text-sm text-muted-foreground">Software available from this Studio.</p>
+        <h1 className="text-3xl font-semibold tracking-tight">{t("title")}</h1>
+        <p className="text-sm text-muted-foreground">{t("intro")}</p>
       </header>
-      {available ? <DownloadList /> : emptyCatalog}
+      {available ? <DownloadList /> : <EmptyCatalog />}
     </div>
   );
 }

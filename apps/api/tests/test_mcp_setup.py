@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-import asyncpg
 import httpx
 import pytest
 
@@ -30,23 +28,6 @@ from k8s_stack_studio.lib.mcp_publication import personal_snapshot, publication_
 from k8s_stack_studio.models.mcp import McpRegistration
 from tests.test_mcp_admin_discovery import admin_projection, native_grant
 from tests.test_mcp_publication import PRE_CLEANUP_BINDING, REGISTRATION, configured_projection
-
-
-@pytest.fixture
-async def database():
-    dsn = os.environ.get("MCP_SETUP_TEST_DATABASE_URL")
-    if not dsn:
-        pytest.skip("Set MCP_SETUP_TEST_DATABASE_URL to an isolated local PostgreSQL database")
-    schema = "mcp_test_" + uuid4().hex
-    conn = await asyncpg.connect(dsn)
-    await conn.execute(f'CREATE SCHEMA "{schema}"')
-    isolated = dsn + ("&" if "?" in dsn else "?") + "search_path=" + schema
-    try:
-        await notice_store.migrate(isolated)
-        yield isolated
-    finally:
-        await conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
-        await conn.close()
 
 
 def principal(subject="one", *, roles=None, grants=None, verified=True):

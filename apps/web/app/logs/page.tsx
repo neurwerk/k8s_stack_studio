@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "next-intl";
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
@@ -31,7 +32,7 @@ function timestamp(value: string): string {
     throw new Error("Use timestamps with a timezone for start and end.");
   }
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) throw new Error("Invalid log time range.");
+  if (!Number.isFinite(date.getTime())) throw new Error("invalid");
   const day = Number(value.slice(8, 10));
   const month = Number(value.slice(5, 7));
   const year = Number(value.slice(0, 4));
@@ -68,7 +69,7 @@ function readFilters(params: URLSearchParams): { filter: LogsFilter; error: stri
     offset,
   };
   if (!Number.isSafeInteger(page) || page < 1 || offset >= MAX_RESULTS) {
-    return { filter, error: "Invalid log page. Choose a page from 1 to 100." };
+    return { filter, error: "badPage" };
   }
   try {
     if (params.has("start") || params.has("end")) {
@@ -84,7 +85,7 @@ function readFilters(params: URLSearchParams): { filter: LogsFilter; error: stri
       filter.end = timestamp(new Date((at + 300) * 1000).toISOString());
     }
     if (filter.start && filter.end && Date.parse(filter.start) >= Date.parse(filter.end)) {
-      throw new Error("From must be before To.");
+      throw new Error("order");
     }
     const level = params.get("level");
     const failureType = params.get("failure_type");
@@ -102,21 +103,22 @@ function readFilters(params: URLSearchParams): { filter: LogsFilter; error: stri
     if (invalidFilter) {
       return {
         filter,
-        error: "Invalid log filter link. Choose a valid log level and failure type.",
+        error: "badFilter",
       };
     }
     return { filter, error: null };
   } catch {
     return {
       filter,
-      error: "Invalid time link. Set both From and To to a valid, ascending range.",
+      error: "badTime",
     };
   }
 }
 
 export default function LogsPage() {
+  const t = useTranslations("logs");
   return (
-    <Suspense fallback={<div className="p-6">Loading…</div>}>
+    <Suspense fallback={<div className="p-6">{t("loading")}</div>}>
       <LogsRoute />
     </Suspense>
   );
@@ -128,6 +130,8 @@ function LogsRoute() {
 }
 
 function LogsView({ queryString }: { queryString: string }) {
+  const t = useTranslations("logs");
+  const locale = useLocale();
   const router = useRouter();
   const [initial] = useState(() => readFilters(new URLSearchParams(queryString)));
   const isOpensearchAdmin = useIsOpensearchAdmin();
@@ -151,7 +155,7 @@ function LogsView({ queryString }: { queryString: string }) {
     setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
   }, []);
   const logTimeFormatter = useMemo(
-    () => timeZone ? new Intl.DateTimeFormat("sv-SE", {
+    () => timeZone ? new Intl.DateTimeFormat(locale, {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -161,7 +165,7 @@ function LogsView({ queryString }: { queryString: string }) {
       second: "2-digit",
       hourCycle: "h23",
     }) : null,
-    [timeZone],
+    [locale, timeZone],
   );
   const page = Math.floor((initial.filter.offset ?? 0) / PAGE_SIZE) + 1;
   const lastVisibleEntry = Math.min(page * PAGE_SIZE, total);
@@ -191,8 +195,8 @@ function LogsView({ queryString }: { queryString: string }) {
           setTotal(data.total);
         }
       })
-      .catch((err: Error) => {
-        if (!cancelled) setError(err.message);
+      .catch(() => {
+        if (!cancelled) setError("loadFailed");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -212,9 +216,9 @@ function LogsView({ queryString }: { queryString: string }) {
     try {
       if (
         Boolean(start) !== Boolean(end) ||
-        (initial.error?.startsWith("Invalid time") && (!start || !end))
+        (initial.error === "badTime" && (!start || !end))
       ) {
-        throw new Error("Set both From and To.");
+        throw new Error("both");
       }
       const filter: LogsFilter = {
         q: q || undefined,
@@ -233,7 +237,7 @@ function LogsView({ queryString }: { queryString: string }) {
         filter.end =
           end === localTime(initial.filter.end) ? initial.filter.end : new Date(end).toISOString();
         if (!filter.start || !filter.end || Date.parse(filter.start) >= Date.parse(filter.end)) {
-          throw new Error("From must be before To.");
+          throw new Error("order");
         }
       }
       const params = new URLSearchParams();
@@ -252,7 +256,7 @@ function LogsView({ queryString }: { queryString: string }) {
       if (params.toString() === queryString) load(filter);
       else router.replace(`/logs${params.size ? `?${params.toString()}` : ""}`, { scroll: false });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid log time range.");
+      setError(err instanceof Error && (err.message === "order" || err.message === "both") ? err.message : "invalid");
     }
   };
 
@@ -269,10 +273,9 @@ function LogsView({ queryString }: { queryString: string }) {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="alert alert-error max-w-md flex-col p-6 text-center text-sm">
-          <p className="font-semibold">Access Denied</p>
+          <p className="font-semibold">{t("denied")}</p>
           <p className="mt-1">
-            You need the <code className="font-mono">opensearch-admin</code> role to
-            view logs.
+            {t("role")}
           </p>
         </div>
       </div>
@@ -282,19 +285,18 @@ function LogsView({ queryString }: { queryString: string }) {
   return (
     <div className="mx-auto max-w-[1600px] p-4 sm:p-6">
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight">Logs</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
         <span className="text-sm text-muted-foreground">
           {loading
-            ? "Loading…"
+            ? t("loading")
             : total === 0
-              ? "0 entries"
-              : `${(page - 1) * PAGE_SIZE + 1}-${lastVisibleEntry} of ${total} entries`}
+              ? t("zero")
+              : t("entries", { first: (page - 1) * PAGE_SIZE + 1, last: lastVisibleEntry, total })}
         </span>
       </div>
 
       <p className="mb-4 text-sm text-muted-foreground">
-        Log level comes from the application; failure type comes from monitoring classification.
-        Older logs may show UNKNOWN and Unclassified.
+        {t("intro")}
       </p>
       {/* Filter bar */}
       <form
@@ -306,10 +308,10 @@ function LogsView({ queryString }: { queryString: string }) {
       >
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(16rem,2fr)_minmax(10rem,1fr)_minmax(10rem,1fr)_minmax(9rem,1fr)_minmax(11rem,1fr)]">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Query
+            {t("query")}
             <input
               type="text"
-              placeholder="e.g. error AND timeout…"
+              placeholder={t("example")}
               value={q}
               onChange={(e) => {
                 setQ(e.target.value);
@@ -318,10 +320,10 @@ function LogsView({ queryString }: { queryString: string }) {
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Namespace
+            {t("namespace")}
             <input
               type="text"
-              placeholder="Namespace…"
+              placeholder={t("namespaceHint")}
               value={namespace}
               onChange={(e) => {
                 setNamespace(e.target.value);
@@ -330,10 +332,10 @@ function LogsView({ queryString }: { queryString: string }) {
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Pod
+            {t("pod")}
             <input
               type="text"
-              placeholder="Pod…"
+              placeholder={t("podHint")}
               value={pod}
               onChange={(e) => {
                 setPod(e.target.value);
@@ -342,7 +344,7 @@ function LogsView({ queryString }: { queryString: string }) {
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Log level
+            {t("level")}
             <select
               value={level}
               onChange={(e) => {
@@ -350,7 +352,7 @@ function LogsView({ queryString }: { queryString: string }) {
               }}
               className="select select-bordered w-full bg-base-100 text-sm"
             >
-              <option value="">All levels</option>
+              <option value="">{t("allLevels")}</option>
               {LOG_LEVELS.map((value) => (
                 <option key={value} value={value}>
                   {value}
@@ -359,7 +361,7 @@ function LogsView({ queryString }: { queryString: string }) {
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Failure type
+            {t("failure")}
             <select
               value={failureType}
               onChange={(e) => {
@@ -367,10 +369,10 @@ function LogsView({ queryString }: { queryString: string }) {
               }}
               className="select select-bordered w-full bg-base-100 text-sm"
             >
-              <option value="">All types</option>
-              {Object.entries(FAILURE_TYPES).map(([value, label]) => (
+              <option value="">{t("allTypes")}</option>
+              {Object.keys(FAILURE_TYPES).map((value) => (
                 <option key={value} value={value}>
-                  {label}
+                  {t(value)}
                 </option>
               ))}
             </select>
@@ -378,7 +380,7 @@ function LogsView({ queryString }: { queryString: string }) {
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,18rem)_minmax(14rem,18rem)_auto]">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            From (local time)
+            {t("from")}
             <input
               type="datetime-local"
               step="0.001"
@@ -390,7 +392,7 @@ function LogsView({ queryString }: { queryString: string }) {
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            To (local time)
+            {t("to")}
             <input
               type="datetime-local"
               step="0.001"
@@ -405,14 +407,14 @@ function LogsView({ queryString }: { queryString: string }) {
             type="submit"
             className="btn btn-primary w-fit self-end justify-self-start"
           >
-            Search
+            {t("search")}
           </button>
         </div>
       </form>
 
       {error && (
         <div className="alert alert-error mb-4 text-sm" role="alert">
-          {error}
+          {t(error)}
         </div>
       )}
 
@@ -430,18 +432,18 @@ function LogsView({ queryString }: { queryString: string }) {
           <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
             <tr>
               <th className="px-3 py-2">
-                <span className="block">Timestamp</span>
+                <span className="block">{t("time")}</span>
                 {timeZone && (
                   <span className="block truncate font-normal normal-case" title={timeZone}>
                     {timeZone}
                   </span>
                 )}
               </th>
-              <th className="whitespace-nowrap px-3 py-2">Log level</th>
-              <th className="whitespace-nowrap px-3 py-2">Failure type</th>
-              <th className="px-3 py-2">Namespace</th>
-              <th className="px-3 py-2">Pod</th>
-              <th className="px-3 py-2">Log</th>
+              <th className="whitespace-nowrap px-3 py-2">{t("level")}</th>
+              <th className="whitespace-nowrap px-3 py-2">{t("failure")}</th>
+              <th className="px-3 py-2">{t("namespace")}</th>
+              <th className="px-3 py-2">{t("pod")}</th>
+              <th className="px-3 py-2">{t("log")}</th>
             </tr>
           </thead>
           <tbody>
@@ -463,7 +465,7 @@ function LogsView({ queryString }: { queryString: string }) {
                     </td>
                     <td className="whitespace-nowrap px-3 py-1.5 align-top text-xs">
                        <span className="badge badge-ghost badge-sm text-muted-foreground">
-                        {entry.failure_type ? FAILURE_TYPES[entry.failure_type] : "Unclassified"}
+                        {entry.failure_type ? t(entry.failure_type) : t("unclassified")}
                       </span>
                     </td>
                     <td className="truncate px-3 py-1.5 align-top text-xs" title={entry.namespace}>
@@ -499,25 +501,25 @@ function LogsView({ queryString }: { queryString: string }) {
                         <div className="rounded-md border border-border bg-background p-4">
                           <div className="mb-3 grid gap-2 text-xs text-muted-foreground sm:grid-cols-2 xl:grid-cols-4">
                             <div>
-                              <span className="font-medium text-foreground">Timestamp:</span>{" "}
+                              <span className="font-medium text-foreground">{t("timeLabel")}</span>{" "}
                               {entry.timestamp}
                             </div>
                             <div className="break-all">
-                              <span className="font-medium text-foreground">Namespace:</span>{" "}
+                              <span className="font-medium text-foreground">{t("namespaceLabel")}</span>{" "}
                               {entry.namespace || "—"}
                             </div>
                             <div className="break-all">
-                              <span className="font-medium text-foreground">Pod:</span>{" "}
+                              <span className="font-medium text-foreground">{t("podLabel")}</span>{" "}
                               {entry.pod || "—"}
                             </div>
                             <div className="break-all">
-                              <span className="font-medium text-foreground">Container:</span>{" "}
+                              <span className="font-medium text-foreground">{t("container")}</span>{" "}
                               {entry.container || "—"}
                             </div>
                           </div>
                           <div className="mb-2 flex items-center justify-between gap-3">
                             <span className="text-xs font-medium text-muted-foreground">
-                              Full log
+                              {t("full")}
                             </span>
                             <button
                               type="button"
@@ -538,7 +540,7 @@ function LogsView({ queryString }: { queryString: string }) {
                               ) : (
                                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                               )}
-                              {copiedRow === i ? "Copied" : "Copy original log"}
+                              {copiedRow === i ? t("copied") : t("copy")}
                             </button>
                           </div>
                            <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--code-background)] p-3 font-mono text-xs leading-relaxed text-[var(--code-foreground)]">
@@ -554,7 +556,7 @@ function LogsView({ queryString }: { queryString: string }) {
             {!loading && entries.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
-                  No log entries found.
+                  {t("empty")}
                 </td>
               </tr>
             )}
@@ -570,9 +572,9 @@ function LogsView({ queryString }: { queryString: string }) {
           disabled={loading || page === 1}
            className="btn btn-outline btn-sm"
         >
-          Previous
+          {t("previous")}
         </button>
-        <span className="text-sm text-muted-foreground">Page {page} of {pageCount}</span>
+        <span className="text-sm text-muted-foreground">{t("page", { page, total: pageCount })}</span>
         <button
           type="button"
           onClick={() => {
@@ -581,7 +583,7 @@ function LogsView({ queryString }: { queryString: string }) {
           disabled={loading || !canGoNext}
            className="btn btn-outline btn-sm"
         >
-          Next
+          {t("next")}
         </button>
       </div>
     </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale, useTranslations } from "next-intl";
 import { ArrowDown, ArrowUp, ArrowUpDown, UserIcon } from "lucide-react";
 import Link from "next/link";
 import type { KeycloakUser, RecentSignins, UserSortKey } from "@/lib/api/admin";
@@ -21,12 +22,13 @@ function SortHeader({ label, column, sort, onSort }: {
   sort: UserTableProps["sort"];
   onSort: (column: UserSortKey) => void;
 }) {
+  const t = useTranslations("directory");
   const active = sort?.key === column;
   const direction = active ? sort.direction : null;
   return <th scope="col" aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none"}
     className="px-3 py-2">
     <button type="button" onClick={() => { onSort(column); }}
-      aria-label={`Sort all users by ${label} ${direction === "asc" ? "descending" : "ascending"}`}
+      aria-label={t(direction === "asc" ? "sortDesc" : "sortAsc", { label })}
       className="flex w-full items-center gap-1 rounded text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary">
       <span>{label}</span>
       {direction === "asc" ? <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -37,10 +39,11 @@ function SortHeader({ label, column, sort, onSort }: {
 }
 
 export function UserTable({ users, loading, error, activity, activityLoading, sort, onSort }: UserTableProps) {
+  const t = useTranslations("directory");
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="text-muted-foreground animate-pulse">Loading users…</div>
+        <div className="text-muted-foreground animate-pulse">{t("loadingUsers")}</div>
       </div>
     );
   }
@@ -48,7 +51,7 @@ export function UserTable({ users, loading, error, activity, activityLoading, so
   if (error) {
     return (
       <div className="alert alert-error text-sm" role="alert">
-        {error}
+        {t(error)}
       </div>
     );
   }
@@ -57,7 +60,7 @@ export function UserTable({ users, loading, error, activity, activityLoading, so
     return (
       <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
         <UserIcon className="mb-2 h-8 w-8" />
-        <p className="text-sm">No users found</p>
+        <p className="text-sm">{t("noUsers")}</p>
       </div>
     );
   }
@@ -67,12 +70,12 @@ export function UserTable({ users, loading, error, activity, activityLoading, so
       <table className="table w-full text-left text-sm">
         <thead className="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
           <tr>
-            <SortHeader label="Username" column="username" sort={sort} onSort={onSort} />
-            <SortHeader label="Email" column="email" sort={sort} onSort={onSort} />
-            <SortHeader label="First Name" column="firstName" sort={sort} onSort={onSort} />
-            <SortHeader label="Last Name" column="lastName" sort={sort} onSort={onSort} />
-            <SortHeader label="Status" column="status" sort={sort} onSort={onSort} />
-            <SortHeader label="Recent sign-in" column="recentSignin" sort={sort} onSort={onSort} />
+            <SortHeader label={t("username")} column="username" sort={sort} onSort={onSort} />
+            <SortHeader label={t("email")} column="email" sort={sort} onSort={onSort} />
+            <SortHeader label={t("first")} column="firstName" sort={sort} onSort={onSort} />
+            <SortHeader label={t("last")} column="lastName" sort={sort} onSort={onSort} />
+            <SortHeader label={t("status")} column="status" sort={sort} onSort={onSort} />
+            <SortHeader label={t("recent")} column="recentSignin" sort={sort} onSort={onSort} />
           </tr>
         </thead>
         <tbody className="text-xs">
@@ -97,7 +100,7 @@ export function UserTable({ users, loading, error, activity, activityLoading, so
               </td>
               <td className="px-3 py-1.5 align-top text-muted-foreground">
                 {activityLoading ? (
-                  "Loading sign-in..."
+                  t("loadingSignin")
                 ) : (
                   <SigninTime activity={activity} userId={user.id} />
                 )}
@@ -111,18 +114,20 @@ export function UserTable({ users, loading, error, activity, activityLoading, so
 }
 
 function SigninTime({ activity, userId }: { activity?: RecentSignins | null; userId: string }) {
+  const t = useTranslations("directory");
+  const locale = useLocale();
   const record = activity?.users[userId];
-  if (!record || record.status === "unavailable") return <>Unavailable</>;
-  if (record.status === "no_record") return <>No record in last 7 days</>;
+  if (!record || record.status === "unavailable") return <>{t("unavailable")}</>;
+  if (record.status === "no_record") return <>{t("noRecord")}</>;
   const instant = new Date(record.timestamp ?? "");
   const end = new Date(activity?.window_end ?? "");
   if (!Number.isFinite(instant.getTime()) || !Number.isFinite(end.getTime()))
-    return <>Unavailable</>;
+    return <>{t("unavailable")}</>;
   const seconds = Math.max(0, Math.floor((end.getTime() - instant.getTime()) / 1000));
   const unit =
     seconds >= 86400 ? "day" : seconds >= 3600 ? "hour" : seconds >= 60 ? "minute" : "second";
   const divisor = unit === "day" ? 86400 : unit === "hour" ? 3600 : unit === "minute" ? 60 : 1;
-  const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
     -Math.floor(seconds / divisor),
     unit,
   );

@@ -1,11 +1,13 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { fetchRealmRoles } from "@/lib/api/admin";
 import type { AdminRole } from "@/lib/api/admin";
 import { useIsKeycloakAdmin } from "@/lib/auth/roles";
 
 export default function RolesPage() {
+  const t = useTranslations("directory");
   const isAdmin = useIsKeycloakAdmin();
   const [roles, setRoles] = useState<AdminRole[]>([]);
   const [search, setSearch] = useState("");
@@ -34,7 +36,7 @@ export default function RolesPage() {
           })
           .catch(() => {
             if (!controller.signal.aborted)
-              setError("Unable to load realm roles. Please try again.");
+              setError("roleFailed");
           })
           .finally(() => {
             if (!controller.signal.aborted) setLoading(false);
@@ -51,7 +53,7 @@ export default function RolesPage() {
   if (!isAdmin)
     return (
       <div className="flex h-full items-center justify-center text-sm text-error">
-        The keycloak-admin role is required.
+        {t("adminRole")}
       </div>
     );
 
@@ -59,14 +61,14 @@ export default function RolesPage() {
     <div className="mx-auto max-w-[1600px] p-4 sm:p-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Realm Roles</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("roles")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Platform-wide roles. Application roles are shown under Clients.
+            {t("rolesIntro")}
           </p>
         </div>
         <input
-          aria-label="Search realm roles"
-          placeholder="Search roles…"
+          aria-label={t("searchRoles")}
+          placeholder={t("rolesHint")}
           value={search}
           onChange={(event) => {
             setSearch(event.target.value);
@@ -77,16 +79,16 @@ export default function RolesPage() {
       </div>
       {error && (
         <div className="alert alert-error mb-4 text-sm" role="alert">
-          {error}
+          {t(error)}
         </div>
       )}
       <div className="overflow-x-auto rounded-lg border border-border bg-card">
         <table className="table w-full text-left text-sm">
           <thead className="border-b border-border text-muted-foreground">
             <tr>
-              <th className="px-4 py-3">Role</th>
-              <th className="px-4 py-3">Description</th>
-              <th className="px-4 py-3">Type</th>
+              <th className="px-4 py-3">{t("role")}</th>
+              <th className="px-4 py-3">{t("description")}</th>
+              <th className="px-4 py-3">{t("type")}</th>
             </tr>
           </thead>
           <tbody>
@@ -94,20 +96,20 @@ export default function RolesPage() {
               <tr key={role.id} className="border-b border-border last:border-0">
                 <td className="px-4 py-3 font-mono text-xs font-medium">{role.name}</td>
                 <td className="px-4 py-3 text-muted-foreground">{role.description || "—"}</td>
-                <td className="px-4 py-3">{role.composite ? "Composite" : "Single role"}</td>
+                <td className="px-4 py-3">{role.composite ? t("composite") : t("single")}</td>
               </tr>
             ))}
             {!loading && !error && !roles.length && (
               <tr>
                 <td colSpan={3} className="px-4 py-8 text-center text-muted-foreground">
-                  No realm roles found.
+                  {t("noneRoles")}
                 </td>
               </tr>
             )}
             {loading && (
               <tr>
                 <td colSpan={3} className="px-4 py-8 text-center text-muted-foreground">
-                  Loading roles…
+                  {t("loadingRoles")}
                 </td>
               </tr>
             )}
@@ -122,9 +124,9 @@ export default function RolesPage() {
             setFirst(Math.max(0, first - 25));
           }}
         >
-          Previous
+          {t("previous")}
         </button>
-        <span>Page {first / 25 + 1}</span>
+        <span>{t("page", { page: first / 25 + 1 })}</span>
         <button
           className="btn btn-outline btn-sm"
           disabled={loading || !!error || !hasMore}
@@ -132,7 +134,7 @@ export default function RolesPage() {
             setFirst(first + 25);
           }}
         >
-          Next
+          {t("next")}
         </button>
       </div>
     </div>
