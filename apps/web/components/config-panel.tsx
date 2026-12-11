@@ -36,7 +36,7 @@ export function ConfigPanel({ state, onChange }: { state: ConfigState; onChange:
   };
   const setAttachmentMode = (mode: AttachmentMode) => {
     if (mode === "passthrough") {
-      updateAttachment({ mode, piiEnabled: false, imageForwarding: "none", faceProtectionEnabled: false, supportsImages: false });
+      updateAttachment({ mode, piiMode: "disabled", imageForwarding: "none", faceProtectionEnabled: false, supportsImages: false });
     } else if (mode === "block") {
       updateAttachment({ mode, imageForwarding: "none", faceProtectionEnabled: false, supportsImages: false });
     } else {
@@ -45,7 +45,7 @@ export function ConfigPanel({ state, onChange }: { state: ConfigState; onChange:
   };
   const setImageForwarding = (imageForwarding: ImageForwarding) => {
     if (imageForwarding === "if-no-pii-detected" || imageForwarding === "if-policy-allows") {
-      updateAttachment({ imageForwarding, piiEnabled: true, faceProtectionEnabled: true });
+      updateAttachment({ imageForwarding, piiMode: attachment.piiMode === "disabled" ? "enforce" : attachment.piiMode, faceProtectionEnabled: true });
     } else if (imageForwarding === "pii-unchecked") {
       updateAttachment({
         imageForwarding,
@@ -72,7 +72,12 @@ export function ConfigPanel({ state, onChange }: { state: ConfigState; onChange:
       <div className="grid gap-2 rounded border border-border bg-muted/20 p-2 text-[11px] sm:grid-cols-2">
         <label className="space-y-1">{t("version")}<select className="block w-full" value={attachmentVersion} onChange={(event) => setAttachmentVersion(Number(event.target.value) as AttachmentPolicyVersion)}><option value="1">{t("docs")}</option><option value="2">{t("images")}</option><option value="3">{t("faces")}</option></select></label>
         <label className="space-y-1">{t("documentHandling")}<select className="block w-full" value={attachment.mode} onChange={(event) => setAttachmentMode(event.target.value as AttachmentMode)}><option value="block">{t("blockAttachments")}</option>{attachmentVersion > 1 && <option value="process">{t("processAttachments")}</option>}<option value="extract">{t("extract")}</option><option value="passthrough">{t("passAttachments")}</option></select></label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={attachment.piiEnabled} disabled={attachment.mode === "passthrough"} onChange={(event) => updateAttachment({ piiEnabled: event.target.checked, imageForwarding: !event.target.checked && ["if-no-pii-detected", "if-policy-allows"].includes(attachment.imageForwarding) ? "none" : attachment.imageForwarding })} />{t("analyze")}</label>
+        <label className="space-y-1">{t("analyze")}<select className="block w-full" value={attachment.piiMode} disabled={attachment.mode === "passthrough"} onChange={(event) => {
+          const piiMode = event.target.value;
+          if (piiMode === "enforce" || piiMode === "observe" || piiMode === "disabled") {
+            updateAttachment({ piiMode, imageForwarding: piiMode === "disabled" && ["if-no-pii-detected", "if-policy-allows"].includes(attachment.imageForwarding) ? "none" : attachment.imageForwarding });
+          }
+        }}><option value="enforce">{t("enforceText")}</option><option value="observe">{t("observeText")}</option><option value="disabled">{t("disableText")}</option></select></label>
         {attachmentVersion > 1 && processingAttachments && <label className="flex items-center gap-2"><input type="checkbox" checked={attachment.faceProtectionEnabled} onChange={(event) => updateAttachment({ faceProtectionEnabled: event.target.checked, imageForwarding: !event.target.checked && ["if-no-pii-detected", "if-policy-allows"].includes(attachment.imageForwarding) ? "none" : attachment.imageForwarding })} />{t("protect")}</label>}
         {attachmentVersion > 1 && processingAttachments && <label className="space-y-1">{t("forward")}<select className="block w-full" value={attachment.imageForwarding} onChange={(event) => setImageForwarding(event.target.value as ImageForwarding)}><option value="none">{t("textOnly")}</option><option value="if-no-pii-detected">{t("noPii")}</option>{attachmentVersion === 3 && <option value="if-policy-allows">{t("ifAllowed")}</option>}<option value="pii-unchecked">{t("unchecked")}</option></select></label>}
         {attachmentVersion === 3 && processingAttachments && <label className="flex items-center gap-2"><input type="checkbox" checked={attachment.supportsImages} onChange={(event) => updateAttachment({ supportsImages: event.target.checked })} />{t("supportsImages")}</label>}
