@@ -40,7 +40,7 @@ export type FaceAction = "block" | "text-only" | "reroute";
 
 export interface ModelAttachmentConfig {
   mode: AttachmentMode;
-  piiEnabled: boolean;
+  piiMode: "enforce" | "observe" | "disabled";
   imageForwarding: ImageForwarding;
   faceProtectionEnabled: boolean;
   supportsImages: boolean;
@@ -158,7 +158,7 @@ export function createDefaultState(): ConfigState {
       attachmentPolicyVersion: 1,
       attachment: {
         mode: "block",
-        piiEnabled: true,
+        piiMode: "enforce",
         imageForwarding: "none",
         faceProtectionEnabled: false,
         supportsImages: false,
@@ -404,7 +404,7 @@ export function generateModelAttachmentYaml(state: ConfigState): string {
   const { attachmentPolicyVersion: version, attachment } = state.llmPolicyEngine;
   const lines = [
     `attachmentMode: ${yamlString(attachment.mode)}`,
-    `piiEnabled: ${attachment.piiEnabled}`,
+    `piiMode: ${attachment.piiMode}`,
   ];
   if (version > 1 && (attachment.mode === "process" || attachment.mode === "extract")) {
     lines.push(
