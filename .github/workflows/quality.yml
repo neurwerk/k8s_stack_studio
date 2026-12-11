@@ -96,6 +96,7 @@ jobs:
         run: pnpm --filter web test:gateway
 
       - name: Build
+        if: github.event_name != 'pull_request'
         run: pnpm build
 
       - name: Build the release Web image
