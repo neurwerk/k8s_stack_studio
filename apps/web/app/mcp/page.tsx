@@ -110,7 +110,7 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
   }
 
   const refreshConnections = useCallback(async () => {
-    if (!connectionsEnabled || inFlight.current || Date.now() < retryUntil) return;
+    if (inFlight.current || Date.now() < retryUntil) return;
     inFlight.current = true;
     const versions = { ...connectionVersions.current };
     setChecking(true);
@@ -124,8 +124,6 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
               id,
               (versions[id] ?? 0) !== (connectionVersions.current[id] ?? 0) && previous[id]
                 ? previous[id]
-                : value.status === "status unavailable" && previous[id]
-                ? { ...previous[id], message: value.message, retry_after: value.retry_after }
                 : value,
             ]),
           ),
@@ -151,7 +149,7 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
       inFlight.current = false;
       if (active.current) setChecking(false);
     }
-  }, [connectionsEnabled, retryUntil]);
+  }, [retryUntil]);
 
   useEffect(() => {
     active.current = true;
@@ -193,7 +191,7 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
     };
   }, [refresh]);
 
-  // One account verification for all personal rows; tool checks use the page queue.
+  // Also prepares first use of shared integrations, even if every row stays closed.
   const initialRefresh = useRef(refreshConnections);
   useEffect(() => {
     void initialRefresh.current();
@@ -225,6 +223,8 @@ function McpCatalog({ connectionsEnabled }: { connectionsEnabled: boolean }) {
           </button>
         </div>
       )}
+      {connectionError && items.some((item) => item.permitted && item.authentication_model !== "individual-authentication") &&
+        <p role="alert" className="text-sm text-error">{t(connectionError)}</p>}
       {!loading &&
         !error &&
         (items.length ? (

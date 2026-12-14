@@ -191,6 +191,7 @@ class ContextForgeAccountClient:
         if not isinstance(roles, list) or not roles or len(roles) > 10:
             raise ContextForgeAccountError
         permissions: dict[str, set[str]] = {"global": set(), "team": set()}
+        issuer = False
         for value in roles:
             assignment = _object(value)
             role_id = assignment.get("role_id")
@@ -219,7 +220,20 @@ class ContextForgeAccountClient:
                 or not all(isinstance(item, str) for item in actual)
             ):
                 raise ContextForgeAccountError
+            if "gateways.update" in actual:
+                if (
+                    issuer
+                    or role.get("name") != "contextforge-studio-discovery-issuer"
+                    or role.get("description") != "neurwerk-contextforge/setup-v1/discovery-issuer"
+                    or role.get("scope") != "team"
+                    or actual != ["gateways.update"]
+                ):
+                    raise ContextForgeAccountError
+                issuer = True
+                continue
             permissions[cast("str", assignment["scope"])].update(cast("list[str]", actual))
+        if issuer != self.settings.contextforge_admin_discovery_enabled:
+            raise ContextForgeAccountError
         expected = PROVISIONING_PERMISSIONS | (
             PUBLISHING_PERMISSIONS if self.settings.mcp_setup_enabled else frozenset()
         )
@@ -457,21 +471,8 @@ class ContextForgeAccountClient:
         await self._ensure_membership(email, created=created)
         if not created:
             return
-        found = await self._roles(email)
-        for role_id, scope, scope_id in (
-            (self.settings.contextforge_global_role_id, "global", None),
-            (self.settings.contextforge_team_role_id, "team", self.settings.contextforge_team_id),
-        ):
-            if role_id not in found:
-                await self._request(
-                    "POST",
-                    f"/rbac/users/{quote(email, safe='')}/roles",
-                    payload={
-                        "role_id": role_id,
-                        "scope": scope,
-                        "scope_id": scope_id,
-                    },
-                )
+        # Native account creation and team membership assign the configured defaults.
+        # ContextForge can report success even if assignment failed; verify before activation.
         if await self._roles(email) != expected_roles:
             raise ContextForgeAccountError
         result = await self._request("PATCH", path, payload={"is_active": True})

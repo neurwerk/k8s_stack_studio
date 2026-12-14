@@ -60,13 +60,19 @@ class ContextForgeOAuthClient:
         self.client = client
         self.email = email
 
-    async def _get(self, path: str, *, popup: bool = False) -> httpx.Response:
+    async def _get(
+        self, path: str, *, popup: bool = False, gateway_ids: list[str] | None = None
+    ) -> httpx.Response:
         # Build a fresh request: do not merge client cookies, auth or caller headers.
         request = httpx.Request(
             "GET",
             self.settings.contextforge_url.rstrip("/") + path,
             headers={"x-contextforge-account-email": self.email},
-            params={"popup": "true"} if popup else None,
+            params={"popup": "true"}
+            if popup
+            else {"gateway_ids": gateway_ids}
+            if gateway_ids
+            else None,
         )
         try:
             response = await self.client.send(request, auth=None, follow_redirects=False)
@@ -78,8 +84,8 @@ class ContextForgeOAuthClient:
             raise native_response_error(response.status_code)
         return response
 
-    async def _json(self, path: str) -> dict[str, object]:
-        response = await self._get(path)
+    async def _json(self, path: str, *, gateway_ids: list[str] | None = None) -> dict[str, object]:
+        response = await self._get(path, gateway_ids=gateway_ids)
         try:
             return _object(response.json())
         except ValueError:
@@ -119,7 +125,21 @@ class ContextForgeOAuthClient:
     async def status(self, item: McpRegistration) -> McpConnectionStatus:
         """Do not confuse expiration or lookup failure with a permanently missing token."""
         await self.check_registration(item)
-        payload = await self._json(f"/oauth/status/{item.gateway_id}")
+        return self._status(await self._json(f"/oauth/status/{item.gateway_id}"))
+
+    async def statuses(self, items: list[McpRegistration]) -> dict[str, McpConnectionStatus]:
+        """Read display-only status; actions still verify the live registration."""
+        payload = await self._json("/oauth/status", gateway_ids=[item.gateway_id for item in items])
+        result = {}
+        for item in items:
+            try:
+                result[item.id] = self._status(_object(payload.get(item.gateway_id)))
+            except ContextForgeAccountError:
+                result[item.id] = McpConnectionStatus(status="status unavailable")
+        return result
+
+    @staticmethod
+    def _status(payload: dict[str, object]) -> McpConnectionStatus:
         if (
             payload.get("oauth_enabled") is not True
             or payload.get("grant_type") != "authorization_code"
