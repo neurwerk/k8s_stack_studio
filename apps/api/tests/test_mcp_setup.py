@@ -276,6 +276,7 @@ class Native:
             role = path.split("/")[-1]
             permissions = {
                 "service": PROVISIONING_PERMISSIONS | PUBLISHING_PERMISSIONS,
+                "issuer": {"gateways.update"},
                 "account-management": {"admin.user_management"},
                 "global-empty": set(),
                 "team-invoke": INVOCATION_PERMISSIONS,
@@ -283,8 +284,12 @@ class Native:
             }[role]
             return {
                 "id": role,
-                "name": "contextforge-tool-discovery",
-                "description": DISCOVERY_ROLE_MARKER,
+                "name": "contextforge-studio-discovery-issuer"
+                if role == "issuer"
+                else "contextforge-tool-discovery",
+                "description": "neurwerk-contextforge/setup-v1/discovery-issuer"
+                if role == "issuer"
+                else DISCOVERY_ROLE_MARKER,
                 "is_active": True,
                 "inherits_from": None,
                 "is_system_role": False,
@@ -296,7 +301,7 @@ class Native:
             self.grants[email] = native_grant(email) | json.loads(request.content)
             return self.grants[email]
         roles = (
-            ["global-empty", "account-management", "service"]
+            ["global-empty", "account-management", "service", "issuer"]
             if email == "provisioner@example.test"
             else ["global-empty", "team-invoke"]
         )
@@ -306,8 +311,8 @@ class Native:
                 "user_email": email,
                 "is_active": True,
                 "expires_at": None,
-                "scope": "team" if role in {"team-invoke", "service"} else "global",
-                "scope_id": "fixed-team" if role in {"team-invoke", "service"} else None,
+                "scope": "team" if role in {"team-invoke", "service", "issuer"} else "global",
+                "scope_id": "fixed-team" if role in {"team-invoke", "service", "issuer"} else None,
             }
             for role in roles
         ] + ([self.grants[email]] if email in self.grants else [])

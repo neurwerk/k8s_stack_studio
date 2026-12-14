@@ -51,6 +51,7 @@ export function checkSummary(state: IntegrationChecks | undefined, t: (key: stri
   if (state.busy) details.push(t("checking"));
   if (details.length) return { label: details.join(" · "), failed: failed > 0 };
   if (state.message) return { label: t(state.message), failed: false };
+  if (!state.tools) return { label: t("notChecked"), failed: false };
   if (!total) return { label: t("noChecks"), failed: false };
   const passed = values.filter((value) => value.result?.status === "passed").length;
   const label = passed === total ? t("passed", { n: total }) : values.length
@@ -67,6 +68,7 @@ export class McpChecks {
   private controller: AbortController | null = null;
   private versions = new Map<string, string>();
   private eligible = new Set<string>();
+  private expanded = new Set<string>();
   private generations = new Map<string, number>();
   private queue = new Set<string>();
   private running = new Set<string>();
@@ -97,6 +99,7 @@ export class McpChecks {
       if (ids.has(id)) continue;
       this.queue.delete(id);
       this.eligible.delete(id);
+      this.expanded.delete(id);
       this.versions.delete(id);
       this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
       this.states = Object.fromEntries(Object.entries(this.states).filter(([key]) => key !== id));
@@ -109,21 +112,30 @@ export class McpChecks {
       this.requested.delete(item.id);
       this.generations.set(item.id, (this.generations.get(item.id) ?? 0) + 1);
       const retryUntil = this.states[item.id]?.retryUntil ?? 0;
-      this.states[item.id] = { tools: null, checks: {}, busy: !reason, message: reason, retryUntil };
-      if (reason) { this.queue.delete(item.id); this.eligible.delete(item.id); }
-      else { this.queue.add(item.id); this.eligible.add(item.id); }
+      const busy = !reason && this.expanded.has(item.id);
+      this.states[item.id] = { tools: null, checks: {}, busy, message: reason, retryUntil };
+      this.queue.delete(item.id);
+      if (busy) this.queue.add(item.id);
+      if (reason) this.eligible.delete(item.id);
+      else this.eligible.add(item.id);
     }
     this.changed?.();
     // Deferring also makes React's setup/cleanup/setup replay start no requests.
     queueMicrotask(() => { this.pump(); });
   }
 
-  recheck(id: string) {
+  toggle(id: string) {
+    if (this.expanded.delete(id)) return;
+    this.expanded.add(id);
+    if (!this.states[id]?.tools) this.recheck(id, false);
+  }
+
+  recheck(id: string, invoke = true) {
     const state = this.states[id];
     if (!this.eligible.has(id) || !state || state.busy || Date.now() < state.retryUntil) return;
     this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
     this.states[id] = { ...state, checks: {}, busy: true, message: "" };
-    this.requested.add(id);
+    if (invoke) this.requested.add(id);
     this.queue.add(id);
     this.changed?.();
     this.pump();
@@ -176,7 +188,7 @@ export class McpChecks {
       if (!current()) return;
       state.tools = tools;
       this.changed?.();
-      // Discovery is automatic; invoking tools (including paid checks) is explicit.
+      // Expanding a row never invokes tools, including paid checks.
       if (!invoke) return;
       for (const [checkId] of tools.flatMap((tool) => Object.entries(tool.checks))) {
         if (!await ready()) return;

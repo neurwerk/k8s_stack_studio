@@ -198,8 +198,9 @@ async def connection_status(
         raise _native_unavailable(exc) from None
 
 
-@router.get("/connections", dependencies=[Depends(_require_connections)])
+@router.post("/connections")
 async def connection_statuses(
+    body: PrepareAccountRequest,
     request: Request,
     response: Response,
     principal: StudioPrincipal = Depends(get_current_principal),
@@ -207,18 +208,40 @@ async def connection_statuses(
 ) -> dict[str, McpConnectionStatus]:
     """Verify the caller once per refresh, then read permitted personal connections."""
     response.headers["Cache-Control"] = "no-store"
-    items = [
+    permitted = [
         item
         for item in settings.mcp_catalog
-        if item.authentication_model == "individual-authentication"
-        and {"llm:invoke", f"mcp:{item.id}:invoke"} <= principal.agentgateway_roles
+        if {"llm:invoke", f"mcp:{item.id}:invoke"} <= principal.agentgateway_roles
     ]
-    if not items:
+    items = [
+        item
+        for item in permitted
+        if settings.mcp_connections_enabled
+        and item.authentication_model == "individual-authentication"
+    ]
+    # Shared and unauthenticated integrations have no Connect action for first use.
+    prepare = bool(
+        settings.mcp_catalog_enabled
+        and settings.mcp_gateway_url
+        and settings.contextforge_account_onboarding_enabled
+        and any(
+            item.authentication_model != "individual-authentication"
+            and (
+                not settings.contextforge_publication_status_path
+                or (
+                    (status := request.state.mcp_publication.get(item.id))
+                    and status.state == "published"
+                )
+            )
+            for item in permitted
+        )
+    )
+    if not items and not prepare:
         return {}
     email = _verified_email(principal)
     try:
         async with asyncio.timeout(30):
-            await _check_caller(request, settings, email)
+            await _check_caller(request, settings, email, prepare=prepare)
     except ContextForgeAccountMissingError:
         return {
             item.id: McpConnectionStatus(status="connect required", checked_at=datetime.now(UTC))
@@ -226,28 +249,38 @@ async def connection_statuses(
         }
     except (ContextForgeAccountError, TimeoutError) as exc:
         raise _native_unavailable(exc) from None
-    semaphore = asyncio.Semaphore(4)
+    if not items:
+        return {}
+    client = ContextForgeOAuthClient(settings, request.app.state.contextforge_oauth_client, email)
+    return await _batch_statuses(client, items)
 
-    async def read_status(item: McpRegistration) -> tuple[str, McpConnectionStatus]:
+
+async def _batch_statuses(
+    client: ContextForgeOAuthClient, items: list[McpRegistration]
+) -> dict[str, McpConnectionStatus]:
+    results: dict[str, McpConnectionStatus] = {}
+    for offset in range(0, len(items), 100):
+        batch = items[offset : offset + 100]
         try:
-            async with semaphore, asyncio.timeout(15):
-                status = await ContextForgeOAuthClient(
-                    settings, request.app.state.contextforge_oauth_client, email
-                ).status(item)
-                status.checked_at = datetime.now(UTC)
+            async with asyncio.timeout(15):
+                results.update(await client.statuses(batch))
         except ContextForgeRateLimitError as exc:
-            status = McpConnectionStatus(
-                status="status unavailable",
-                retry_after=exc.retry_after,
-                message="Connection checks are temporarily rate limited.",
-            )
+            for item in items[offset:]:
+                results[item.id] = McpConnectionStatus(
+                    status="status unavailable",
+                    retry_after=exc.retry_after,
+                    message="Connection checks are temporarily rate limited.",
+                )
+            break
         except (ContextForgeAccountError, TimeoutError):
-            status = McpConnectionStatus(
-                status="status unavailable", message="Could not check the saved connection."
-            )
-        return item.id, status
-
-    return dict(await asyncio.gather(*(read_status(item) for item in items)))
+            for item in batch:
+                results[item.id] = McpConnectionStatus(status="status unavailable")
+    for result in results.values():
+        if result.status == "status unavailable":
+            result.message = result.message or "Could not check the saved connection."
+        else:
+            result.checked_at = datetime.now(UTC)
+    return results
 
 
 def _tool_admission(
