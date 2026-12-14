@@ -273,9 +273,11 @@ class UsageReader:
             day = instant.astimezone(self.timezone).date()
             point = start + timedelta(days=((day - start).days // step) * step)
             d = row.dimensions
-            key = (point, d.model, d.server, d.tool)
+            # The gateway destination is the catalog ID; requestModel can be an upstream alias.
+            model = (d.destination_id or d.model) if filters.kind == "llm" else None
+            key = (point, model, d.server, d.tool)
             if key not in models:
-                label = d.model if filters.kind == "llm" else f"{d.server or '?'} / {d.tool or '?'}"
+                label = model if filters.kind == "llm" else f"{d.server or '?'} / {d.tool or '?'}"
                 models[key] = ModelUsage(model=label, server=d.server, tool=d.tool)
                 points[point].models.append(models[key])
             models[key].add(row)
