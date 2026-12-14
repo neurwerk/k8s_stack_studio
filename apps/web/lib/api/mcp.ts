@@ -37,7 +37,7 @@ export interface McpConnectResponse {
 }
 
 export function fetchMcpConnections(): Promise<Record<string, McpConnectionStatus>> {
-  return apiGet<Record<string, McpConnectionStatus>>("/me/mcp/connections");
+  return apiPost<Record<string, never>, Record<string, McpConnectionStatus>>("/me/mcp/connections", {});
 }
 
 export interface McpCheck {

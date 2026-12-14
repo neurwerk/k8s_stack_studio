@@ -140,7 +140,12 @@ async def test_native_account_preparation_boundary(unsafe_default, caplog):
         *preflight,
         ("GET", user_path, 404, {}),
         ("POST", "/auth/email/admin/users", 201, user),
-        ("GET", roles_path, 200, [{**grants[0], "role_id": "operator"}] if unsafe_default else []),
+        (
+            "GET",
+            roles_path,
+            200,
+            [{**grants[0], "role_id": "operator"}] if unsafe_default else grants[:1],
+        ),
     ]
     if not unsafe_default:
         steps.extend(
@@ -156,9 +161,6 @@ async def test_native_account_preparation_boundary(unsafe_default, caplog):
                         "is_active": True,
                     },
                 ),
-                ("GET", roles_path, 200, []),
-                ("POST", roles_path, 200, grants[0]),
-                ("POST", roles_path, 200, grants[1]),
                 ("GET", roles_path, 200, grants),
                 ("PATCH", user_path, 200, {**user, "is_active": True}),
             ]

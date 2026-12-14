@@ -55,6 +55,7 @@ export function McpTable(props: TableProps) {
         <tbody>
           {props.items.map((item) => (
             <McpRow key={item.id} item={item} {...props} state={checks.states[item.id]}
+              onToggle={() => { checks.toggle(item.id); }}
               onRecheck={() => { checks.recheck(item.id); }} />
           ))}
         </tbody>
@@ -78,8 +79,8 @@ function CheckedAt({ value }: { value: string }) {
   );
 }
 
-function McpRow({ item, connections, connectionsEnabled, checking, connectionError, connectionRetryUntil, statusRetryUntil, onRefresh, pendingRefresh, state, onRecheck }:
-  TableProps & { item: McpCatalogEntry; state?: IntegrationChecks; onRecheck: () => void }) {
+function McpRow({ item, connections, connectionsEnabled, checking, connectionError, connectionRetryUntil, statusRetryUntil, onRefresh, pendingRefresh, state, onRecheck, onToggle }:
+  TableProps & { item: McpCatalogEntry; state?: IntegrationChecks; onRecheck: () => void; onToggle: () => void }) {
   const t = useTranslations("mcp");
   const [expanded, setExpanded] = useState(false);
   // A clock only unlocks the manual action. It never starts another check.
@@ -115,7 +116,7 @@ function McpRow({ item, connections, connectionsEnabled, checking, connectionErr
         <td className="px-4 py-3 text-xs font-normal leading-4">
           <button type="button" className="inline-flex h-4 items-center gap-2 whitespace-nowrap text-xs font-medium leading-4 text-foreground hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
             disabled={!item.permitted} aria-expanded={expanded} aria-controls={`mcp-tools-${item.id}`}
-            onClick={() => { setExpanded(!expanded); }}>
+            onClick={() => { setExpanded(!expanded); onToggle(); }}>
             {expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
             {item.name}
           </button>
