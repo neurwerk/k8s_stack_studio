@@ -114,7 +114,9 @@ def _snapshot(
     _check_binding(directory, settings)
     live = Settings.model_validate(
         {
-            **settings.model_dump(),
+            # Keep validated nested models: serialized downloads omit allowed origins
+            # and their sanitized HTML is not valid raw configuration.
+            **dict(settings),
             "mcp_catalog": catalog,
             "contextforge_admin_discovery_role_id": _admin_role(directory, settings),
         }
