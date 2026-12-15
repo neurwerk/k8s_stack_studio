@@ -8,7 +8,7 @@ export function GatewayClassificationFilters({ value, onChange }: {
   const t = useTranslations("gatewayFilters");
   const selectors = [
     ["credential_kind", t("platform"), { personal: t("personal"), managed: t("managed") }],
-    ["billing_classification", t("billing"), {global_api: t("global_api"), override_api: t("override_api"), subscription: t("subscription"), unknown: t("unknown")}],
+    ["billing_classification", t("billing"), {global_api: t("global_api"), override_api: t("override_api"), subscription: t("subscription"), self_hosted: t("self_hosted"), unknown: t("unknown")}],
     ["provider_credential_source", t("provider"), { global: t("global"), override: t("override"), none: t("none") }],
     ["entry_mode", t("entry"), { api: t("api"), forward_proxy: t("forward") }],
     ["destination_kind", t("kind"), { model: t("model"), mcp: t("mcp"), application: t("app") }],

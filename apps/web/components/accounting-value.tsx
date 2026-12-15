@@ -11,5 +11,11 @@ export function AccountingValue({ metric, reported, currency = false }: {
   const complete = metric?.state === "known" ? metric.complete_total : null;
   const value = complete ?? ((metric?.known_records ?? 0) > 0 || (metric?.reported_sum ?? reported) !== 0
     ? metric?.reported_sum ?? reported : null);
-  return value === null ? <span className="text-muted-foreground">{t("unknown")}</span> : <span>{format(value)}</span>;
+  if (value === null) return <span className="text-muted-foreground">{t("unknown")}</span>;
+  return <span>
+    {format(value)}
+    {metric?.state !== "known" && <small className="block text-xs text-muted-foreground">
+      {t(metric?.state === "partial" ? "statePartial" : "stateUnknown")}
+    </small>}
+  </span>;
 }

@@ -5,7 +5,10 @@ function emptyMetric(): UsageMetric {
 }
 
 function emptyUsage() {
-  return { requests: 0, total_tokens: 0, cost_usd: 0, accounting: { tokens: emptyMetric(), cost_usd: emptyMetric() } };
+  return {
+    requests: 0, total_tokens: 0, cost_usd: 0, usage_cost_usd: 0,
+    accounting: { tokens: emptyMetric(), cost_usd: emptyMetric(), usage_cost_usd: emptyMetric() },
+  };
 }
 
 /** Roll up row evidence; older API responses never gain completeness from a numeric zero. */
@@ -13,10 +16,11 @@ function addUsage(target: ReturnType<typeof emptyUsage>, entry: UsagePeriod) {
   target.requests += entry.requests;
   target.total_tokens += entry.total_tokens;
   target.cost_usd += entry.cost_usd;
-  for (const name of ["tokens", "cost_usd"] as const) {
+  target.usage_cost_usd += entry.usage_cost_usd ?? 0;
+  for (const name of ["tokens", "cost_usd", "usage_cost_usd"] as const) {
     const metric = target.accounting[name];
     const source = entry.accounting?.[name];
-    metric.reported_sum += source?.reported_sum ?? (name === "tokens" ? entry.total_tokens : entry.cost_usd);
+    metric.reported_sum += source?.reported_sum ?? (name === "tokens" ? entry.total_tokens : entry[name] ?? 0);
     metric.total_records += entry.requests;
     metric.known_records += source?.known_records ?? 0;
     metric.state = metric.known_records === metric.total_records ? "known" : metric.known_records > 0 ? "partial" : "unknown";
@@ -25,7 +29,7 @@ function addUsage(target: ReturnType<typeof emptyUsage>, entry: UsagePeriod) {
 }
 
 export type UsagePreset = "month" | "7d" | "30d" | "last_month" | "custom";
-export type PersonMetric = "total_tokens" | "cost_usd" | "requests";
+export type PersonMetric = "total_tokens" | "cost_usd" | "usage_cost_usd" | "requests";
 
 const DAY_MS = 86_400_000;
 
@@ -50,14 +54,16 @@ export function validRange(range: UsageDateRange, today: string): boolean {
 
 export function usageSummary(usage: UserDailyUsage) {
   const totals = emptyUsage();
-  const models = new Map<string | null, ReturnType<typeof emptyUsage> & { model: string | null }>();
+  const models = new Map<string | null, ReturnType<typeof emptyUsage> & DailyModelUsage>();
   const daily = usage.days.map((day) => {
     const row = { date: day.date, ...emptyUsage() };
     for (const entry of day.models) {
       addUsage(row, entry);
+      const billing = entry.billing_classification ?? "unknown";
       const model = models.get(entry.model) ?? {
-        model: entry.model, ...emptyUsage(),
+        model: entry.model, billing_classification: billing, ...emptyUsage(),
       };
+      if (model.billing_classification !== billing) model.billing_classification = "mixed";
       addUsage(model, entry);
       models.set(entry.model, model);
     }
@@ -76,7 +82,7 @@ export function usageSummary(usage: UserDailyUsage) {
 }
 
 function qualify(row: ReturnType<typeof emptyUsage>, mcp: boolean, complete: boolean) {
-  for (const name of ["tokens", "cost_usd"] as const) {
+  for (const name of ["tokens", "cost_usd", "usage_cost_usd"] as const) {
     if (!complete || (mcp && name === "tokens")) {
       row.accounting[name].state = row.accounting[name].known_records > 0 ? "partial" : "unknown";
       row.accounting[name].complete_total = null;
@@ -104,10 +110,11 @@ export function modelTrend(
     date: day.date,
     ...Object.fromEntries(models.map((model, index) => {
       const entry = day.models.find((item) => item.model === model);
-      const unknownCost = metric === "cost_usd" && entry?.accounting?.cost_usd.state === "unknown" && entry.cost_usd === 0;
+      const unknownZero = metric !== "requests" && entry && !entry[metric] &&
+        !entry.accounting?.[metric === "total_tokens" ? "tokens" : metric]?.known_records;
       return [
         `model${String(index)}`,
-        (usage.kind === "mcp" && metric === "total_tokens") || unknownCost ? null
+        (usage.kind === "mcp" && metric === "total_tokens") || unknownZero ? null
           : entry?.[metric] ?? (day.coverage?.complete === false ? null : 0),
       ];
     })),
@@ -116,12 +123,12 @@ export function modelTrend(
 
 /** Highest usage first; the opaque ID gives ties a stable order. */
 export function rankPeople(people: UsagePerson[], metric: PersonMetric): UsagePerson[] {
-  return [...people].sort((a, b) => b[metric] - a[metric] || a.user_id.localeCompare(b.user_id));
+  return [...people].sort((a, b) => (b[metric] ?? 0) - (a[metric] ?? 0) || a.user_id.localeCompare(b.user_id));
 }
 
 /** Rank requested models without changing the order used by the stacked trend. */
 export function rankModels(models: DailyModelUsage[], metric: PersonMetric): DailyModelUsage[] {
-  return [...models].sort((a, b) => b[metric] - a[metric] ||
+  return [...models].sort((a, b) => (b[metric] ?? 0) - (a[metric] ?? 0) ||
     (a.model ?? "").localeCompare(b.model ?? ""));
 }
 

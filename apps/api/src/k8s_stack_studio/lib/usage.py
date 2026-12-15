@@ -133,16 +133,43 @@ class UsageReader:
         filters: UsageFilters,
         *,
         daily: bool = True,
+        unattributed: set[datetime] | None = None,
     ) -> list[tuple[datetime, UsageRow]]:
         """Constrain principals in SQL; caller filters can only narrow that scope."""
         if filters.request_id:
-            return await self._request_rows(connection, user_id, start, end, filters, daily=daily)
+            rows = await self._request_rows(connection, user_id, start, end, filters, daily=daily)
+        else:
+            rows = await self._stored_rows(connection, user_id, start, end, filters, daily=daily)
+        if not filters.transport:
+            return rows
+        # Unknown transport narrows the evidence, not the principal or other filters.
+        if filters.transport != "unknown" and unattributed is not None:
+            unattributed.update(t for t, r in rows if r.dimensions.transport is None and r.requests)
+        return [
+            (t, r) for t, r in rows if (r.dimensions.transport or "unknown") == filters.transport
+        ]
+
+    async def _stored_rows(
+        self,
+        connection: asyncpg.Connection,
+        user_id: str | None,
+        start: datetime,
+        end: datetime,
+        filters: UsageFilters,
+        *,
+        daily: bool,
+    ) -> list[tuple[datetime, UsageRow]]:
         table = store.TABLES["daily" if daily else "hourly", filters.kind]
         values: list[object] = [start, end]
         conditions = ["bucket_start >= $1", "bucket_start < $2"]
         dimensions = {
             key.removeprefix("neurwerk."): value for key, value in filters.attributes().items()
         }
+        if filters.transport == "unknown":
+            conditions.append("dimensions->>'transport' IS NULL")
+        elif filters.transport:
+            values.append(filters.transport)
+            conditions.append("(dimensions->>'transport' IS NULL OR dimensions->>'transport' = $3)")
         for name in ("server", "tool"):
             if (value := getattr(filters, name)) is not None:
                 dimensions[name] = value
@@ -219,6 +246,8 @@ class UsageReader:
                 midnight(start, self.timezone),
                 midnight(end + timedelta(days=1), self.timezone),
             )
+            if filters.transport and any(not day.coverage.complete for day in days):
+                coverage.complete = False
             previous = None
             if filters.compare_year:
                 # Clamp Feb 29 to Feb 28; each comparison range is queried once.
@@ -262,19 +291,33 @@ class UsageReader:
                 midnight(until + timedelta(days=1), self.timezone),
             )
             points[day] = DailyUsage(date=day, end_date=until, models=[], coverage=coverage)
+        unattributed: set[datetime] = set()
         rows = await self.rows(
             connection,
             user_id,
             midnight(start, self.timezone),
             midnight(end + timedelta(days=1), self.timezone),
             filters,
+            unattributed=unattributed,
         )
+        for instant in unattributed:
+            day = instant.astimezone(self.timezone).date()
+            point = start + timedelta(days=((day - start).days // step) * step)
+            points[point].coverage.complete = False
         for instant, row in rows:
             day = instant.astimezone(self.timezone).date()
             point = start + timedelta(days=((day - start).days // step) * step)
             d = row.dimensions
             # The gateway destination is the catalog ID; requestModel can be an upstream alias.
             model = (d.destination_id or d.model) if filters.kind == "llm" else None
+            # Only shared destinations need a suffix. Keep the stored filter ID intact.
+            if (
+                model
+                and model == d.destination_id
+                and model.endswith("/subscription")
+                and d.resolved_model
+            ):
+                model = f"{model}/{d.resolved_model}"
             key = (point, model, d.server, d.tool)
             if key not in models:
                 label = model if filters.kind == "llm" else f"{d.server or '?'} / {d.tool or '?'}"
@@ -305,11 +348,20 @@ class UsageReader:
         """Reuse stable IDs and existing name resolution for all drilldowns."""
         start, end = date_range(start, end, datetime.now(UTC), self.timezone)
         a, b = midnight(start, self.timezone), midnight(end + timedelta(days=1), self.timezone)
+        unattributed: set[datetime] = set()
         async with self.connection() as connection:
             rows = await self.rows(
-                connection, user_id, a, b, filters, daily=not bool(filters.request_id)
+                connection,
+                user_id,
+                a,
+                b,
+                filters,
+                daily=not bool(filters.request_id),
+                unattributed=unattributed,
             )
             coverage = await self.coverage(connection, filters.kind, a, b)
+            if unattributed:
+                coverage.complete = False
         return source_breakdown(rows, filters.kind, coverage, self.timezone.key, start, end)
 
     async def fetch_user_breakdown(
@@ -354,11 +406,18 @@ class UsageReader:
                     aligned = day_start  # Activation's day contains only post-activation data.
                 if filters.request_id:
                     aligned, daily = start, False
+                unattributed: set[datetime] = set()
                 for _, row in await self.rows(
-                    connection, user_id, aligned, end, filters, daily=daily
+                    connection,
+                    user_id,
+                    aligned,
+                    end,
+                    filters,
+                    daily=daily,
+                    unattributed=unattributed,
                 ):
                     totals[name].add(row)
-                if aligned != start and start != activation:
+                if unattributed or (aligned != start and start != activation):
                     coverage[name].complete = False
                 totals[name].qualify(filters.kind, coverage[name])
         return UsageResponse.model_validate({**totals, "coverage": coverage})
