@@ -88,22 +88,21 @@ class UsageRow(LlmCounters):
     tokens_known: Amount = Decimal(0)
     cost_usd: Amount = Decimal(0)
     cost_known: Amount = Decimal(0)
+    counter_samples: dict[str, Counter] = Field(default_factory=dict)
     rate: Amount | None = None
     price_revision: str | None = None
     billing_account: str | None = None
 
-    def add_counters(self, counters: LlmCounters) -> None:
-        """Merge native groups before incrementing requests, preserving missing measures."""
+    def add_counters(self, counters: LlmCounters, requests: int) -> None:
+        """Retain reported contributions and the group sizes supporting each aggregate."""
         for name in LlmCounters.model_fields:
             value = getattr(counters, name)
+            if value is None:
+                continue
+            self.counter_samples[name] = self.counter_samples.get(name, 0) + requests
             previous = getattr(self, name)
-            if self.requests:
-                if previous is None or value is None:
-                    value = None
-                elif name == "max_ttft_ms":
-                    value = max(previous, value)
-                else:
-                    value += previous
+            if previous is not None:
+                value = max(previous, value) if name == "max_ttft_ms" else previous + value
             setattr(self, name, value)
 
 

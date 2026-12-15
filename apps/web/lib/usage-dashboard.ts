@@ -110,11 +110,11 @@ export function modelTrend(
     date: day.date,
     ...Object.fromEntries(models.map((model, index) => {
       const entry = day.models.find((item) => item.model === model);
-      const unknownCost = (metric === "cost_usd" || metric === "usage_cost_usd") && entry &&
-        !entry[metric] && !entry.accounting?.[metric]?.known_records;
+      const unknownZero = metric !== "requests" && entry && !entry[metric] &&
+        !entry.accounting?.[metric === "total_tokens" ? "tokens" : metric]?.known_records;
       return [
         `model${String(index)}`,
-        (usage.kind === "mcp" && metric === "total_tokens") || unknownCost ? null
+        (usage.kind === "mcp" && metric === "total_tokens") || unknownZero ? null
           : entry?.[metric] ?? (day.coverage?.complete === false ? null : 0),
       ];
     })),

@@ -100,14 +100,15 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
             """)
             if kind == "llm" and not await connection.fetchval(
                 "SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::text::regclass "
-                "AND attname='input_tokens' AND NOT attisdropped)",
+                "AND attname='input_tokens_samples' AND NOT attisdropped)",
                 table,
             ):
                 fractional = ("ttft_ms", "max_ttft_ms", "generation_ms")
                 additions = ", ".join(
                     f"ADD COLUMN IF NOT EXISTS {name} "
                     f"{'numeric' if name in fractional else 'bigint'} "
-                    f"CHECK ({name} >= 0)"
+                    f"CHECK ({name} >= 0), ADD COLUMN IF NOT EXISTS {name}_samples bigint "
+                    f"CHECK ({name}_samples BETWEEN 0 AND requests)"
                     for name in LLM_COUNTERS
                 )
                 await connection.execute(f"ALTER TABLE {table} {additions}")
@@ -186,10 +187,11 @@ async def replace(
     columns = ", ".join(measures)
     sums = ", ".join(f"SUM({name})" for name in MEASURES)
     if kind == "llm":
-        # A day spanning the upgrade must not report a partial counter as complete.
         for name in LLM_COUNTERS:
             aggregate = "MAX" if name == "max_ttft_ms" else "SUM"
-            sums += f", CASE WHEN COUNT({name}) = COUNT(*) THEN {aggregate}({name}) END"
+            columns += f", {name}_samples"
+            sums += f", {aggregate}({name})"
+        sums += "".join(f", SUM({name}_samples)" for name in LLM_COUNTERS)
     async with connection.transaction():
         await connection.execute(f"DELETE FROM {hourly} WHERE bucket_start=$1{partition}", start)  # noqa: S608
         for row in rows:
@@ -204,6 +206,8 @@ async def replace(
             if kind == "mcp":
                 extra = ", rate, price_revision, billing_account"
                 values.extend([row.rate, row.price_revision, row.billing_account])
+            else:
+                values.extend(row.counter_samples.get(name) for name in LLM_COUNTERS)
             parameters = ",".join(f"${i}" for i in range(1, len(values) + 1))
             await connection.execute(
                 f"INSERT INTO {hourly} "  # noqa: S608 -- fixed table and column allowlists
@@ -262,5 +266,10 @@ def decode(row: asyncpg.Record) -> UsageRow:
             "dimensions": json.loads(row["dimensions"]),
             **{name: row[name] for name in MEASURES},
             **{name: row.get(name) for name in LLM_COUNTERS},
+            "counter_samples": {
+                name: count
+                for name in LLM_COUNTERS
+                if (count := row.get(f"{name}_samples")) is not None
+            },
         }
     )

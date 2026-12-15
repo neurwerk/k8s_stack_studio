@@ -14,6 +14,8 @@ export function AccountingValue({ metric, reported, currency = false }: {
   if (value === null) return <span className="text-muted-foreground">{t("unknown")}</span>;
   return <span>
     {format(value)}
-    {metric?.state === "partial" && <small className="block text-xs text-muted-foreground">{t("statePartial")}</small>}
+    {metric?.state !== "known" && <small className="block text-xs text-muted-foreground">
+      {t(metric?.state === "partial" ? "statePartial" : "stateUnknown")}
+    </small>}
   </span>;
 }

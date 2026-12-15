@@ -105,7 +105,7 @@ class LlmSource:
             if dimensions.transport == "websocket":
                 continue
             row = result.setdefault(dimensions, UsageRow(dimensions=dimensions))
-            row.add_counters(item)
+            row.add_counters(item, item.requests)
             row.requests += item.requests
             row.total_tokens += item.total_tokens
             row.cost_usd += item.cost or Decimal(0)

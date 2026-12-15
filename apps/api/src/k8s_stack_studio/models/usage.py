@@ -89,9 +89,10 @@ class UsagePeriod(BaseModel):
         self.accounting.tokens.add(row.total_tokens, float(row.requests), float(row.tokens_known))
         billing = row.dimensions.billing_classification
         covered = billing in ("subscription", "self_hosted")
-        # A zero-rate subscription/local catalogue is not a direct API quote.
-        equivalent_known = 0 if covered and not row.cost_usd else float(row.cost_known)
-        self.accounting.cost_usd.add(float(row.cost_usd), float(row.requests), equivalent_known)
+        # A reported zero has the same evidence at every aggregation grain.
+        self.accounting.cost_usd.add(
+            float(row.cost_usd), float(row.requests), float(row.cost_known)
+        )
         if row.dimensions.server or billing in ("global_api", "override_api"):
             self.usage_cost_usd += float(row.cost_usd)
             self.accounting.usage_cost_usd.add(
