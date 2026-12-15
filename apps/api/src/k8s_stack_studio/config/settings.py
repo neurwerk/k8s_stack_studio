@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from k8s_stack_studio.models.downloads import DownloadEntry, DownloadId
 from k8s_stack_studio.models.gateway import is_copilot_proxy_hostname
 from k8s_stack_studio.models.mcp import McpRegistration
+from k8s_stack_studio.models.monitoring import MonitoringConfig
 
 
 class InvalidUsageTimezoneError(ValueError):
@@ -168,6 +169,7 @@ class Settings(BaseSettings):
     port: int = 4010
     log_level: str = "info"
     downloads: dict[DownloadId, DownloadEntry] = Field(default_factory=dict)
+    monitoring: MonitoringConfig | None = None
 
     # PII Engine workload endpoint. The dedicated client uses the configured
     # CA and client certificate; no human request token is sent to this service.

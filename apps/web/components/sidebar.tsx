@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Activity,
   BarChart3,
   BellRing,
   ChevronDown,
@@ -168,12 +169,27 @@ function NavItems({ collapsed, onExpand }: NavItemsProps) {
             {!collapsed && <span className="hidden sm:inline">{t("endpoints")}</span>}
           </Link>
         </div>
-        {(isAdmin || isOpensearchAdmin || isMcpAdmin) && (
+        {(isAdmin || isOpensearchAdmin || isMcpAdmin || session.monitoring_available) && (
           <div role="separator" aria-label={t("admin")} className="mx-3 my-3 flex items-center gap-2">
             <span className="h-px flex-1 bg-sidebar-border" aria-hidden />
             {!collapsed && <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50 sm:inline">{t("admin")}</span>}
             {!collapsed && <span className="hidden h-px flex-1 bg-sidebar-border sm:block" aria-hidden />}
           </div>
+        )}
+        {session.monitoring_available && (
+          <Link
+            href="/monitoring"
+            aria-label={t("monitoring")}
+            aria-current={pathname === "/monitoring" ? "page" : undefined}
+            className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
+              pathname === "/monitoring"
+                ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+            }`}
+          >
+            <Activity className="h-5 w-5 shrink-0" />
+            {!collapsed && <span className="hidden sm:inline">{t("monitoring")}</span>}
+          </Link>
         )}
         {isAdmin && (
           <Link

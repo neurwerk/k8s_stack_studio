@@ -1,0 +1,240 @@
+"""Verify the role, data and query boundaries of the operational overview."""
+
+import json
+import shutil
+import subprocess
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from k8s_stack_studio.controllers.monitoring import router
+from k8s_stack_studio.lib.auth import StudioAdmissionMiddleware, StudioPrincipal
+from k8s_stack_studio.lib.monitoring import Monitoring, _counts, _coverage, _power
+from k8s_stack_studio.models.monitoring import MonitoringConfig
+
+
+def matrix(*rows):
+    return httpx.Response(
+        200,
+        json={
+            "status": "success",
+            "data": {
+                "resultType": "matrix",
+                "result": [{"metric": m, "values": v} for m, v in rows],
+            },
+        },
+    )
+
+
+async def test_overview_permissions_cache_and_query_boundary(monkeypatch):
+    monkeypatch.setattr("time.time", lambda: 1_800_000_000)
+    queries = []
+
+    def prometheus(request: httpx.Request):
+        queries.append(request)
+        if "agentgateway_requests_total" not in request.url.params["query"]:
+            return matrix()
+        end = int(request.url.params["end"])
+        return matrix(
+            ({"reason": "Upstream", "status": "403", "route": "private-label"}, [[end, "2"]]),
+            ({"reason": "ExtAuth", "status": "401"}, [[end, "1"]]),
+            ({"reason": "Overload", "status": "503"}, [[end, "3"]]),
+            ({"reason": "ExtProc", "status": "503"}, [[end, "4"]]),
+        )
+
+    app = FastAPI()
+    app.include_router(router)
+    app.add_middleware(StudioAdmissionMiddleware)
+    roles: set[str] = set()
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.scope["user"] = StudioPrincipal("self", frozenset(roles), frozenset(), {})
+        return await call_next(request)
+
+    config = MonitoringConfig.model_validate(
+        {
+            "url": "http://prometheus:9090",
+            "electricity": {"currency": "EUR", "price_per_kwh": 0.3},
+        }
+    )
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(prometheus)) as upstream,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="https://test") as client,
+    ):
+        path = "/api/monitoring"
+        roles.update({"studio-user", "platform-admin"})
+        assert (await client.get(path)).status_code == 404
+        app.state.monitoring = Monitoring(upstream, config, "UTC")
+        for denied in ({"platform-admin"}, {"studio-user", "gateway-admin", "langfuse-admin"}):
+            roles = denied
+            assert (await client.get(path)).status_code == 403
+        roles = {"studio-user", "platform-admin", "langfuse-admin"}
+        for params in ({"window": "30d"}, {"query": "up"}, {"server": "other"}):
+            assert (await client.get(path, params=params)).status_code == 422
+        assert not queries
+        response = await client.get(path, headers={"Authorization": "Bearer example"})
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["electricity"]["currency"] == "EUR"
+        assert "private-label" not in response.text
+        assert response.json()["totals"] == {"requests": 10, "rejected": 4, "errors": 4}
+        assert response.json()["samples"][-1]["errors"] == 4
+        assert response.json()["samples"][0]["requests"] is None
+        count = len(queries)
+        assert count > 0
+        roles.remove("langfuse-admin")
+        assert (await client.get(path)).json()["electricity"] is None
+        assert len(queries) == count
+        for req in queries:
+            assert req.url.host == "prometheus" and req.url.path == "/api/v1/query_range"
+            assert "authorization" not in req.headers
+            params = req.url.params
+            assert int(params["end"]) - int(params["start"]) <= 86400
+            if "agentgateway_requests_total" in params["query"]:
+                assert 'pod=~"infra-agentgateway-gateway-.+"' in params["query"]
+                assert "sum by (status, reason)" in params["query"]
+
+        def unavailable(request):
+            return httpx.Response(503, text="private-upstream-information")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(unavailable)) as broken:
+            app.state.monitoring = Monitoring(broken, config, "UTC")
+            failure = await client.get(path)
+            assert failure.status_code == 503
+            assert "private-upstream-information" not in failure.text
+
+
+@pytest.mark.parametrize("gap", ["earlier", "current", None])
+async def test_observed_utilization_and_meter_coverage(monkeypatch, gap):
+    # 00:02:30 in Berlin: the latest reading is between one-minute energy samples.
+    end = int(datetime(2026, 1, 1, 23, 2, 30, tzinfo=UTC).timestamp())
+    monkeypatch.setattr("time.time", lambda: end)
+    config = MonitoringConfig.model_validate(
+        {
+            "url": "http://prometheus",
+            "servers": {
+                "metal": {"name": "Host", "kind": "physical", "gpu": True, "power": True},
+                "vm": {"name": "Guest", "kind": "vm", "gpu": True, "host": "metal"},
+            },
+        }
+    )
+
+    def prometheus(request: httpx.Request):
+        params = request.url.params
+        if "DCGM_FI_DEV_GPU_UTIL" in params["query"]:
+            labels = {"UUID": "GPU-private", "gpu": "0", "modelName": "Example"}
+            if int(params["start"]) == end:
+                # The fine-grained report sees a sustained burst between chart points.
+                value = (
+                    "120"
+                    if "count_over_time" in params["query"]
+                    else ("25" if ">= bool 95" in params["query"] else "48")
+                )
+                return matrix(({**labels, "studio_server": "metal"}, [[end, value]]))
+            return matrix(
+                (
+                    {**labels, "studio_server": "metal"},
+                    [[end - 120, "0"], [end - 90, "95"], [end - 60, "NaN"], [end, "100"]],
+                ),
+                ({**labels, "studio_server": "vm"}, [[end, "100"]]),
+            )
+        if "studio_host_power_watts" in params["query"]:
+            values = [] if gap == "current" else [[end, "0"]]
+            if int(params["step"]) == 60:
+                values = [
+                    [end - 150, "600"],
+                    [end - 90, "NaN" if gap == "earlier" else "600"],
+                    [end - 30, "600"],
+                ]
+            return matrix(({"studio_server": "metal"}, values))
+        return matrix()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(prometheus)) as client:
+        result = await Monitoring(client, config, "Europe/Berlin").overview("1h")
+    assert result.today.isoformat() == "2026-01-02"
+    host, guest = result.servers
+    assert guest.gpus == [] and guest.watts is None
+    assert host.watts == result.samples[-1].watts == (None if gap == "current" else 0)
+    assert host.kwh == (None if gap else 0.025)
+    (gpu,) = host.gpus
+    assert gpu.history[-5:] == [0, 95, None, None, 100]
+    assert gpu.average == 48 and gpu.high_percent == 25
+    assert "GPU-private" not in result.model_dump_json()
+
+
+async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
+    """Run the actual PromQL against single-event counters and a sub-bucket burst."""
+    promtool = shutil.which("promtool")
+    if not promtool:
+        pytest.skip("promtool required to evaluate synthetic time series")
+    config = MonitoringConfig.model_validate(
+        {
+            "url": "http://prometheus",
+            "servers": {"metal": {"name": "Host", "kind": "physical", "gpu": True}},
+        }
+    )
+    async with httpx.AsyncClient() as client:
+        queries = Monitoring(client, config, "UTC")._queries(range(0, 3601, 1800), 0)
+    gateway = (
+        'namespace="infra-agentgateway",job="infra-agentgateway/infra-agentgateway-proxy",'
+        'pod="infra-agentgateway-gateway-demo"'
+    )
+    failure = 'status="503",reason="UpstreamFailure"'
+    rejection = 'status="403",reason="ExtAuth"'
+    device = 'studio_server="metal",gpu="0",UUID="GPU-a"'
+    host = 'studio_server="metal",studio_power_average_seconds="300"'
+    power = _power('studio_server=~"metal|direct"')
+    inputs = [
+        # A failed boundary plus missed scrapes between graph points.
+        {"series": f"up{{{gateway}}}", "values": "1+0x100 0+0x7 1 0 1+0x9"},
+        {"series": f"agentgateway_requests_total{{{gateway},{failure}}}", "values": "_x120 1"},
+        {"series": f"agentgateway_requests_total{{{gateway},{rejection}}}", "values": "_x119 1 1"},
+        {"series": f"DCGM_FI_DEV_GPU_UTIL{{{device}}}", "values": "0+0x30 95+0x29 0+0x59"},
+        {
+            "series": f'studio_host_power_watts{{{host},studio_power_source="chassis_textfile"}}',
+            "values": "245+0x120",
+        },
+        {"series": 'node_textfile_scrape_error{studio_server="metal"}', "values": "0+0x120"},
+        {
+            "series": 'node_textfile_mtime_seconds{studio_server="metal",file="/run/chassis.prom"}',
+            "values": "_x116 3480+0x3 stale",
+        },
+        {"series": 'studio_host_power_watts{studio_server="direct"}', "values": "120+0x120"},
+    ]
+
+    def check(expression, when, *expected):
+        return {
+            "expr": expression,
+            "eval_time": when,
+            "exp_samples": [{"labels": f"{{{labels}}}", "value": v} for labels, v in expected],
+        }
+
+    direct = ('studio_server="direct"', 120)
+    checks = [
+        check(_counts(300), "1h", (failure, 1), (rejection, 1)),
+        check(_coverage(3600), "1h"),
+        check(_coverage(300), "1h", ("", 1)),
+        check(queries["gpu_high"][0], "1h", (device, 25)),
+        check(queries["gpu_average"][0], "1h", (device, 23.75)),
+        check(power, "58m", direct, (host, 245)),
+        check(power, "59m30s", direct),
+        check(power, "1h", direct),
+    ]
+    path = tmp_path / "monitoring.yml"
+    path.write_text(
+        json.dumps(
+            {
+                "tests": [
+                    {
+                        "interval": "30s",
+                        "input_series": inputs,
+                        "promql_expr_test": checks,
+                    }
+                ]
+            }
+        )
+    )
+    subprocess.run([promtool, "test", "rules", str(path)], check=True)

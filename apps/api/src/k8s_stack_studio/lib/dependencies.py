@@ -16,6 +16,7 @@ from fastapi import Depends, HTTPException, Request, status
 from k8s_stack_studio.config.settings import Settings
 from k8s_stack_studio.lib.auth import StudioPrincipal
 from k8s_stack_studio.lib.keycloak_admin import KeycloakAdminClient
+from k8s_stack_studio.lib.monitoring import Monitoring
 from k8s_stack_studio.lib.opensearch import OpenSearchClient
 from k8s_stack_studio.lib.pii_engine import PiiEngineClient
 from k8s_stack_studio.lib.usage import UsageReader
@@ -59,6 +60,14 @@ def get_opensearch(
     """Return an OpenSearchClient backed by its isolated TLS client."""
     client: httpx.AsyncClient = request.app.state.opensearch_client
     return OpenSearchClient(settings=settings, client=client)
+
+
+def get_monitoring(request: Request) -> Monitoring:
+    """Return the shared reader only when monitoring is configured."""
+    reader = getattr(request.app.state, "monitoring", None)
+    if reader is None:
+        raise HTTPException(404, "Monitoring unavailable")
+    return reader
 
 
 def get_usage(
