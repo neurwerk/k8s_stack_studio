@@ -40,6 +40,8 @@ class SessionResponse(BaseModel):
     notice_preferences_available: bool
     llm_logs_available: bool
     downloads_available: bool = False
+    monitoring_available: bool = False
+    monitoring_usage_available: bool = False
     gateway_trust_available: bool = False
     mcp_catalog_available: bool = False
     mcp_connections_available: bool = False
@@ -61,6 +63,14 @@ async def get_session(
         notice_preferences_available=ready,
         llm_logs_available=settings.llm_logs_enabled,
         downloads_available=bool(settings.downloads),
+        monitoring_available=(
+            settings.monitoring is not None and "platform-admin" in principal.roles
+        ),
+        monitoring_usage_available=(
+            settings.monitoring is not None
+            and bool(settings.usage_postgres_password)
+            and {"platform-admin", "langfuse-admin"} <= principal.roles
+        ),
         gateway_trust_available=bool(settings.gateway_trust_file),
         mcp_catalog_available=settings.mcp_catalog_enabled,
         mcp_connections_available=settings.mcp_connections_enabled,

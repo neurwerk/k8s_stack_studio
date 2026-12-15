@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from k8s_stack_studio.config.settings import Settings
 from k8s_stack_studio.lib.exceptions import PiiEngineTlsConfigError
 from k8s_stack_studio.lib.mcp_credentials import McpActivation, McpCredentials
+from k8s_stack_studio.lib.monitoring import Monitoring
 
 
 def _create_client(verify: str | bool = True, *, trust_env: bool = True) -> httpx.AsyncClient:
@@ -62,6 +63,9 @@ async def http_client_lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.agentgateway_client = await stack.enter_async_context(
             _create_client(trust_env=False)
         )
+        if settings.monitoring is not None:
+            client = await stack.enter_async_context(_create_client(trust_env=False))
+            app.state.monitoring = Monitoring(client, settings.monitoring, settings.usage_timezone)
         app.state.opensearch_client = await stack.enter_async_context(
             _create_client(verify=settings.opensearch_tls_verify, trust_env=False)
         )

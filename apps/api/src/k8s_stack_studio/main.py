@@ -36,6 +36,7 @@ from k8s_stack_studio.controllers.logs import router as logs_router
 from k8s_stack_studio.controllers.mcp import router as mcp_router
 from k8s_stack_studio.controllers.mcp_setup import router as mcp_setup_router
 from k8s_stack_studio.controllers.model_discovery import router as model_discovery_router
+from k8s_stack_studio.controllers.monitoring import router as monitoring_router
 from k8s_stack_studio.controllers.notice_preferences import router as notice_router
 from k8s_stack_studio.controllers.oauth_callback import router as oauth_callback_router
 from k8s_stack_studio.controllers.policy_engine import router as policy_engine_router
@@ -130,6 +131,7 @@ def create_app() -> FastAPI:
     app.include_router(downloads_router)
     app.include_router(gateway_router)
     app.include_router(model_discovery_router)
+    app.include_router(monitoring_router)
     app.include_router(logs_router)
     app.include_router(llm_logs_router)
     app.include_router(usage_router)

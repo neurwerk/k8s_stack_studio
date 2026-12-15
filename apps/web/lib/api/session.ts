@@ -9,6 +9,8 @@ export interface VerifiedSession {
   notice_preferences_available: boolean;
   llm_logs_available: boolean;
   downloads_available?: boolean;
+  monitoring_available?: boolean;
+  monitoring_usage_available?: boolean;
   gateway_trust_available?: boolean;
   mcp_catalog_available?: boolean;
   mcp_connections_available?: boolean;
