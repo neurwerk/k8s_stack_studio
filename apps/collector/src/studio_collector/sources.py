@@ -7,14 +7,22 @@ from decimal import Decimal
 
 import httpx
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
 
-from studio_collector.models import ATTRIBUTES, Amount, Dimensions, SourceError, UsageRow
+from studio_collector.models import (
+    ATTRIBUTES,
+    Amount,
+    Dimensions,
+    LlmCounters,
+    SourceError,
+    UsageRow,
+)
 
 
-class NativeGroup(BaseModel):
+class NativeGroup(LlmCounters):
     """Validate native accounting without coercing request/token counts."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", alias_generator=to_camel)
     group: dict[str, str | bool | None]
     requests: int = Field(ge=0, strict=True)
     total_tokens: int = Field(alias="totalTokens", ge=0, strict=True)
@@ -93,7 +101,11 @@ class LlmSource:
                     **{name: group[key] for name, key in ATTRIBUTES.items()},
                 }
             )
+            # Upgraded connections are not model operations. The event source owns those.
+            if dimensions.transport == "websocket":
+                continue
             row = result.setdefault(dimensions, UsageRow(dimensions=dimensions))
+            row.add_counters(item)
             row.requests += item.requests
             row.total_tokens += item.total_tokens
             row.cost_usd += item.cost or Decimal(0)

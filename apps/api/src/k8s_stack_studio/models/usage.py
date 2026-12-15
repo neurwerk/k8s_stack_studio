@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Literal, cast, get_args, override
 
 from pydantic import BaseModel, Field
 from studio_collector.models import Kind, UsageRow
+
+from k8s_stack_studio.models.gateway_metadata import BillingClassification
 
 
 class Coverage(BaseModel):
@@ -63,6 +65,12 @@ class UsageAccounting(BaseModel):
     cost_usd: UsageMetric = Field(default_factory=UsageMetric)
 
 
+class PeriodAccounting(UsageAccounting):
+    """Keep the original catalogue amount independent of usage-based costs."""
+
+    usage_cost_usd: UsageMetric = Field(default_factory=UsageMetric)
+
+
 class UsagePeriod(BaseModel):
     """A single, non-overlapping set of stored usage rows."""
 
@@ -70,7 +78,8 @@ class UsagePeriod(BaseModel):
     total_tokens: int = Field(default=0, ge=0)
     cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
     request_scope: Literal["native_llm_records", "mcp_calls"] = "native_llm_records"
-    accounting: UsageAccounting = Field(default_factory=UsageAccounting)
+    usage_cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
+    accounting: PeriodAccounting = Field(default_factory=PeriodAccounting)
 
     def add(self, row: UsageRow) -> None:
         """Combine whole invocation counts from the reporting store."""
@@ -78,9 +87,18 @@ class UsagePeriod(BaseModel):
         self.total_tokens += row.total_tokens
         self.cost_usd += float(row.cost_usd)
         self.accounting.tokens.add(row.total_tokens, float(row.requests), float(row.tokens_known))
-        self.accounting.cost_usd.add(
-            float(row.cost_usd), float(row.requests), float(row.cost_known)
-        )
+        billing = row.dimensions.billing_classification
+        covered = billing in ("subscription", "self_hosted")
+        # A zero-rate subscription/local catalogue is not a direct API quote.
+        equivalent_known = 0 if covered and not row.cost_usd else float(row.cost_known)
+        self.accounting.cost_usd.add(float(row.cost_usd), float(row.requests), equivalent_known)
+        if row.dimensions.server or billing in ("global_api", "override_api"):
+            self.usage_cost_usd += float(row.cost_usd)
+            self.accounting.usage_cost_usd.add(
+                float(row.cost_usd), float(row.requests), float(row.cost_known)
+            )
+        else:
+            self.accounting.usage_cost_usd.add(0, float(row.requests), known=covered)
 
     def qualify(self, kind: Kind, coverage: Coverage) -> None:
         """Apply collection and metric availability after summing rows."""
@@ -90,6 +108,7 @@ class UsagePeriod(BaseModel):
         if not coverage.complete:
             self.accounting.tokens.unavailable()
             self.accounting.cost_usd.unavailable()
+            self.accounting.usage_cost_usd.unavailable()
 
 
 class UsageResponse(BaseModel):
@@ -113,6 +132,21 @@ class ModelUsage(UsagePeriod):
     model: str | None
     server: str | None = None
     tool: str | None = None
+    billing_classification: BillingClassification | Literal["mixed"] | None = None
+
+    @override
+    def add(self, row: UsageRow) -> None:
+        """One canonical destination can be accessed with different credentials."""
+        super().add(row)
+        if self.server is None:
+            billing = row.dimensions.billing_classification
+            if billing not in get_args(BillingClassification):
+                billing = "unknown"
+            self.billing_classification = (
+                cast(BillingClassification, billing)
+                if self.billing_classification in (None, billing)
+                else "mixed"
+            )
 
 
 class DailyUsage(BaseModel):

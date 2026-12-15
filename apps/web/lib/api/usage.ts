@@ -2,7 +2,7 @@
 
 import { apiGet } from "@/lib/api/client";
 import { gatewayParams } from "@/lib/api/gateway-metadata";
-import type { GatewayFilters } from "@/lib/api/gateway-metadata";
+import type { GatewayFilters, GatewayMetadata } from "@/lib/api/gateway-metadata";
 
 export type UsageKind = "llm" | "mcp";
 export interface UsageCoverage {
@@ -24,6 +24,7 @@ export interface UsageMetric {
 export interface UsageAccounting {
   tokens: UsageMetric;
   cost_usd: UsageMetric;
+  usage_cost_usd?: UsageMetric;
 }
 
 /** Aggregated usage for a calendar or rolling period. */
@@ -31,12 +32,14 @@ export interface UsagePeriod {
   requests: number;
   total_tokens: number;
   cost_usd: number;
+  usage_cost_usd?: number;
   request_scope?: "native_llm_records" | "mcp_calls";
   accounting?: UsageAccounting;
 }
 
 export interface DailyModelUsage extends UsagePeriod {
   model: string | null;
+  billing_classification?: GatewayMetadata["billing_classification"] | "mixed" | null;
 }
 
 export interface UserDailyUsage {

@@ -143,6 +143,10 @@ class UsageReader:
         dimensions = {
             key.removeprefix("neurwerk."): value for key, value in filters.attributes().items()
         }
+        if filters.transport == "unknown":
+            conditions.append("dimensions->>'transport' IS NULL")
+        elif filters.transport:
+            dimensions["transport"] = filters.transport
         for name in ("server", "tool"):
             if (value := getattr(filters, name)) is not None:
                 dimensions[name] = value
@@ -194,7 +198,11 @@ class UsageReader:
                 else end
             )
             for row in await self.source.collect(a, b, attributes):
-                result.append((a, row))
+                if (
+                    not filters.transport
+                    or (row.dimensions.transport or "unknown") == filters.transport
+                ):
+                    result.append((a, row))
             a = b
         return result
 
@@ -275,6 +283,14 @@ class UsageReader:
             d = row.dimensions
             # The gateway destination is the catalog ID; requestModel can be an upstream alias.
             model = (d.destination_id or d.model) if filters.kind == "llm" else None
+            # Only shared destinations need a suffix. Keep the stored filter ID intact.
+            if (
+                model
+                and model == d.destination_id
+                and model.endswith("/subscription")
+                and d.resolved_model
+            ):
+                model = f"{model}/{d.resolved_model}"
             key = (point, model, d.server, d.tool)
             if key not in models:
                 label = model if filters.kind == "llm" else f"{d.server or '?'} / {d.tool or '?'}"

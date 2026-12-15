@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 import asyncpg
 
 from studio_collector.calendar import midnight
-from studio_collector.models import Kind, StoreError, UsageRow
+from studio_collector.models import Kind, LlmCounters, StoreError, UsageRow
 from studio_collector.pricing import Catalogue
 
 WRITER_LOCK = 819402561
+Source = Literal["llm", "mcp", "websocket"]
 MEASURES = ("requests", "total_tokens", "tokens_known", "cost_usd", "cost_known")
+LLM_COUNTERS = tuple(LlmCounters.model_fields)
 TABLES = {
     ("hourly", "llm"): "usage_hourly_llm",
     ("daily", "llm"): "usage_daily_llm",
@@ -49,6 +52,19 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
                 PRIMARY KEY(kind, bucket_start)
             );
         """)
+        # Keep the existing native and MCP watermarks. WebSocket operations will have
+        # their own progress and failure state even though they share the LLM tables.
+        for status in ("usage_source_status", "usage_bucket_status"):
+            if not await connection.fetchval(
+                "SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid=$1::text::regclass "
+                "AND conname=$2)",
+                status,
+                f"{status}_source_check",
+            ):
+                await connection.execute(
+                    f"ALTER TABLE {status} DROP CONSTRAINT IF EXISTS {status}_kind_check, "
+                    f"ADD CONSTRAINT {status}_source_check CHECK(kind IN ('llm','mcp','websocket'))"
+                )
         await connection.execute(
             "INSERT INTO usage_meta(version, timezone) VALUES(1, $1) ON CONFLICT DO NOTHING",
             timezone.key,
@@ -82,6 +98,19 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
                     PRIMARY KEY(bucket_start, group_key)
                 )
             """)
+            if kind == "llm" and not await connection.fetchval(
+                "SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::text::regclass "
+                "AND attname='input_tokens' AND NOT attisdropped)",
+                table,
+            ):
+                fractional = ("ttft_ms", "max_ttft_ms", "generation_ms")
+                additions = ", ".join(
+                    f"ADD COLUMN IF NOT EXISTS {name} "
+                    f"{'numeric' if name in fractional else 'bigint'} "
+                    f"CHECK ({name} >= 0)"
+                    for name in LLM_COUNTERS
+                )
+                await connection.execute(f"ALTER TABLE {table} {additions}")
             fields = ["principal_id", "app_id", "credential_id"]
             fields += ["model"] if kind == "llm" else ["server", "tool"]
             for field in fields:
@@ -127,7 +156,7 @@ async def pricing_for(
 
 async def replace(
     connection: asyncpg.Connection,
-    kind: Kind,
+    source: Source,
     start: datetime,
     end: datetime,
     through: datetime,
@@ -135,23 +164,41 @@ async def replace(
     rows: list[UsageRow],
     pricing: Catalogue | None = None,
 ) -> None:
-    """Replace a whole bucket and rebuild its local day in the same transaction."""
+    """Replace one source's bucket and daily rollup without touching other sources."""
     from datetime import timedelta
 
+    kind: Kind = "mcp" if source == "mcp" else "llm"
     hourly, daily = TABLES["hourly", kind], TABLES["daily", kind]
+    partition = ""
+    if kind == "llm":
+        websocket = source == "websocket"
+        if any((row.dimensions.transport == "websocket") != websocket for row in rows):
+            raise StoreError
+        # NULL includes all pre-transport history and ambiguous native responses.
+        partition = (
+            " AND dimensions->>'transport' = 'websocket'"
+            if websocket
+            else " AND dimensions->>'transport' IS DISTINCT FROM 'websocket'"
+        )
     day = start.astimezone(timezone).date()
     day_start, day_end = midnight(day, timezone), midnight(day + timedelta(days=1), timezone)
-    columns = ", ".join(MEASURES)
+    measures = MEASURES + LLM_COUNTERS if kind == "llm" else MEASURES
+    columns = ", ".join(measures)
     sums = ", ".join(f"SUM({name})" for name in MEASURES)
+    if kind == "llm":
+        # A day spanning the upgrade must not report a partial counter as complete.
+        for name in LLM_COUNTERS:
+            aggregate = "MAX" if name == "max_ttft_ms" else "SUM"
+            sums += f", CASE WHEN COUNT({name}) = COUNT(*) THEN {aggregate}({name}) END"
     async with connection.transaction():
-        await connection.execute(f"DELETE FROM {hourly} WHERE bucket_start=$1", start)  # noqa: S608
+        await connection.execute(f"DELETE FROM {hourly} WHERE bucket_start=$1{partition}", start)  # noqa: S608
         for row in rows:
             values = [
                 start,
                 end,
                 row.dimensions.key,
-                row.dimensions.model_dump_json(),
-                *(getattr(row, name) for name in MEASURES),
+                row.dimensions.storage_json(),
+                *(getattr(row, name) for name in measures),
             ]
             extra = ""
             if kind == "mcp":
@@ -164,11 +211,12 @@ async def replace(
                 f"VALUES ({parameters})",
                 *values,
             )
-        await connection.execute(f"DELETE FROM {daily} WHERE bucket_start=$1", day_start)  # noqa: S608
+        await connection.execute(f"DELETE FROM {daily} WHERE bucket_start=$1{partition}", day_start)  # noqa: S608
         await connection.execute(
             f"INSERT INTO {daily} (bucket_start,bucket_end,group_key,dimensions,{columns}) "  # noqa: S608
             f"SELECT $1,$2,group_key,dimensions,{sums} FROM {hourly} "
-            "WHERE bucket_start >= $1 AND bucket_start < $2 GROUP BY group_key,dimensions",
+            f"WHERE bucket_start >= $1 AND bucket_start < $2{partition} "
+            "GROUP BY group_key,dimensions",
             day_start,
             day_end,
         )
@@ -180,7 +228,7 @@ async def replace(
             ON CONFLICT(kind,bucket_start) DO UPDATE SET
                 collected_through=excluded.collected_through, refreshed_at=now()
         """,
-            kind,
+            source,
             start,
             end,
             through,
@@ -192,11 +240,11 @@ async def replace(
             VALUES($1,now(),now()) ON CONFLICT(kind) DO UPDATE SET
                 attempted_at=now(),succeeded_at=now(),failed=false
         """,
-            kind,
+            source,
         )
 
 
-async def failed(connection: asyncpg.Connection, kind: Kind) -> None:
+async def failed(connection: asyncpg.Connection, kind: Source) -> None:
     """Expose a source failure without changing its last valid data."""
     await connection.execute(
         """
@@ -213,5 +261,6 @@ def decode(row: asyncpg.Record) -> UsageRow:
         {
             "dimensions": json.loads(row["dimensions"]),
             **{name: row[name] for name in MEASURES},
+            **{name: row.get(name) for name in LLM_COUNTERS},
         }
     )

@@ -4,6 +4,7 @@ export interface GatewayFilters {
   credential_id?: string;
   credential_kind?: string;
   entry_mode?: string;
+  transport?: string;
   destination_kind?: string;
   destination_id?: string;
   provider_id?: string;
@@ -36,7 +37,7 @@ export interface GatewayMetadata {
   dispatch_attempted: boolean | null;
   request_outcome: "http_error" | "gateway_error" | "unknown";
   target_credential_mode: "global" | "override" | "none" | "unknown";
-  billing_classification: "global_api" | "override_api" | "subscription" | "unknown";
+  billing_classification: "global_api" | "override_api" | "subscription" | "self_hosted" | "unknown";
   request_id: string | null;
   token_usage_known: boolean | null;
   cost_known: boolean | null;

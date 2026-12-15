@@ -5,11 +5,14 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from studio_collector.models import Transport
 
 MetadataValue = Annotated[
     str, Field(min_length=1, max_length=255, pattern=r"^[^\s\x00-\x1f\x7f]+$")
 ]
-BillingClassification = Literal["global_api", "override_api", "subscription", "unknown"]
+BillingClassification = Literal[
+    "global_api", "override_api", "subscription", "self_hosted", "unknown"
+]
 
 
 class GatewayFilters(BaseModel):
@@ -47,6 +50,7 @@ class UsageFilters(GatewayFilters):
     """Select a reporting source without forwarding that selector upstream."""
 
     kind: Literal["llm", "mcp"] = "llm"
+    transport: Transport | Literal["unknown"] | None = None
     server: MetadataValue | None = None
     tool: MetadataValue | None = None
 
