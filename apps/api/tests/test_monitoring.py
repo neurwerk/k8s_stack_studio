@@ -213,7 +213,7 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
         {
             "url": "http://prometheus",
             "servers": {
-                "metal": {"name": "Host", "kind": "physical", "gpu": True},
+                "metal": {"name": "Host", "kind": "physical", "gpu": True, "node": True},
                 "guest": {
                     "name": "Guest",
                     "kind": "vm",
@@ -236,7 +236,12 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
     host = 'studio_server="metal",studio_power_average_seconds="300"'
     power = _power('studio_server=~"metal|direct"')
     vm = 'studio_server="metal",studio_vm="guest"'
+    machine = 'studio_server="metal"'
+    exporter = f'{machine},job="studio-physical-hosts",instance="host:9100"'
     inputs = [
+        {"series": f"up{{{exporter}}}", "values": "_x118 1 0 stale"},
+        {"series": f'up{{{machine},job="dcgm",instance="host:9400"}}', "values": "_x118 0 1 1"},
+        {"series": f"node_memory_MemTotal_bytes{{{exporter}}}", "values": "1000+0x120"},
         {"series": f"studio_vm_up{{{vm}}}", "values": "_x116 1 0 1 1 1"},
         {"series": f"studio_vm_cpu_utilization_ratio{{{vm}}}", "values": "0.5+0x120"},
         {
@@ -260,6 +265,15 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
         {"series": 'studio_host_power_watts{studio_server="direct"}', "values": "120+0x120"},
     ]
 
+    for direction, factor in (("receive", 1), ("transmit", 2)):
+        for nic, rate in (("enp1s0", 8), ("enp1s0.100", 3), ("eth1", 2)):
+            inputs.append(
+                {
+                    "series": f'node_network_{direction}_bytes_total{{{exporter},device="{nic}"}}',
+                    "values": f"0+{rate * factor * 30}x120",
+                }
+            )
+
     def check(expression, when, *expected):
         return {
             "expr": expression,
@@ -269,6 +283,11 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
 
     direct = ('studio_server="direct"', 120)
     checks = [
+        check(queries["host_receive"][0], "59m", (machine, 10)),
+        check(queries["host_transmit"][0], "59m", (machine, 20)),
+        check(queries["host_online"][0], "59m", (machine, 1)),
+        check(queries["host_online"][0], "59m30s", (machine, 0)),
+        check(queries["host_online"][0], "1h"),
         check(queries["vm_cpu"][0], "58m", (vm, 50)),
         check(queries["vm_cpu"][0], "58m30s"),
         check(queries["vm_cpu"][0], "59m30s"),

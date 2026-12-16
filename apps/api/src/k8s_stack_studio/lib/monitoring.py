@@ -225,14 +225,14 @@ def _vm_queries(guests: list[str]) -> dict[str, str]:
 
 def _node_queries(nodes: list[str]) -> dict[str, str]:
     selector = 'studio_server=~"' + "|".join(nodes) + '"'
+    target = f'up{{{selector},job=~"node-exporter|studio-physical-hosts"}}'
     fresh = (
         "and on(studio_server) (time() - max by (studio_server) "
         f"(timestamp(node_memory_MemTotal_bytes{{{selector}}})) < 90)"
     )
     queries = {
         "host_online": (
-            f"min by (studio_server) (up{{{selector}}} and "
-            f"(time() - timestamp(up{{{selector}}}) < 90))"
+            f"min by (studio_server) ({target} and (time() - timestamp({target}) < 90))"
         ),
         "host_cpu": (
             "100 * (1 - avg by (studio_server) "
@@ -246,7 +246,7 @@ def _node_queries(nodes: list[str]) -> dict[str, str]:
     for key, (metric, _) in _IO.items():
         # Avoid counting virtual bridges, guest taps and disk partitions again.
         devices = (
-            "en.*|eth[0-9]+|wl.*"
+            "en[^.]+|eth[0-9]+|wl[^.]+"
             if metric.startswith("network")
             else ("[sv]d[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+")
         )
