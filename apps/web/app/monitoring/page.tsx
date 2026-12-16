@@ -304,6 +304,11 @@ function Infrastructure({ servers }: { servers: ServerReadings[] }) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const nodes = servers.some((s) => s.node);
   const power = servers.some((s) => s.power);
+  function rate(value: number | null, network = false) {
+    if (value == null) return missing;
+    const scaled = value * (network ? 8 : 1) / 1e6;
+    return scaled > 0 && scaled < 0.01 ? "<0.01" : scaled.toLocaleString(locale, { maximumFractionDigits: 2 });
+  }
   function row(server: ServerReadings, children = 0) {
     const open = expanded.includes(server.id);
     return <tr key={server.id} className="border-b border-border/70">
@@ -317,8 +322,18 @@ function Infrastructure({ servers }: { servers: ServerReadings[] }) {
         </button> : server.name}
       </td>
       <td>{t(server.kind)}</td>
-      {nodes && <><td className={cell}>{server.node && percentage(server.cpu, locale)}</td>
-        <td className={cell}>{server.node && percentage(server.memory, locale)}</td></>}
+      {nodes && <>
+        <td>{server.node && (server.online == null ? missing :
+          <span className={server.online ? "text-success" : "text-error"}>
+            {t(server.online ? "online" : "offline")}
+          </span>)}</td>
+        <td className={cell}>{server.node && percentage(server.cpu, locale)}</td>
+        <td className={cell}>{server.node && percentage(server.memory, locale)}</td>
+        <td className={cell}>{server.node && rate(server.receive_bytes_per_second, true)}</td>
+        <td className={cell}>{server.node && rate(server.transmit_bytes_per_second, true)}</td>
+        <td className={cell}>{server.node && rate(server.read_bytes_per_second)}</td>
+        <td className={cell}>{server.node && rate(server.write_bytes_per_second)}</td>
+      </>}
       {power && <><td className={cell}>{server.power && (server.watts === null ? missing : `${Math.round(server.watts).toLocaleString(locale)} W`)}
         {server.power_average_seconds && <small className="block text-xs text-muted-foreground">
           {t("average")} · {duration(server.power_average_seconds)}
@@ -328,10 +343,17 @@ function Infrastructure({ servers }: { servers: ServerReadings[] }) {
   }
   return <section className={panel}>
     <h2 className="text-xl font-semibold">{t("infrastructure")}</h2>
+    {servers.some((s) => s.proxmox) && <p className="mt-1 text-sm text-muted-foreground">{t("vmSource")}</p>}
     <div className="mt-5 overflow-x-auto"><table className="table w-full text-left text-sm">
       <thead className="border-b border-border text-xs uppercase text-muted-foreground"><tr>
         <th className="py-3 pr-4">{t("server")}</th><th>{t("type")}</th>
-        {nodes && <><th className={cell}>CPU</th><th className={cell}>RAM</th></>}
+        {nodes && <>
+          <th>{t("status")}</th><th className={cell}>CPU</th><th className={cell}>RAM</th>
+          <th className={cell}>{t("receive")}<br />Mbps</th>
+          <th className={cell}>{t("transmit")}<br />Mbps</th>
+          <th className={cell}>{t("diskRead")}<br />MB/s</th>
+          <th className={cell}>{t("diskWrite")}<br />MB/s</th>
+        </>}
         {power && <><th className={cell}>{t("power")}</th><th className={cell}>{t("energy")}</th></>}
       </tr></thead>
       <tbody>{servers.filter((s) => !s.host).map((server) => {

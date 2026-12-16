@@ -33,6 +33,12 @@ export interface ServerReadings {
   kind: "physical" | "vm";
   host: string | null;
   node: boolean;
+  proxmox: boolean;
+  online: boolean | null;
+  receive_bytes_per_second: number | null;
+  transmit_bytes_per_second: number | null;
+  read_bytes_per_second: number | null;
+  write_bytes_per_second: number | null;
   gpu: boolean;
   power: boolean;
   gpus: GPU[];

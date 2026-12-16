@@ -193,6 +193,89 @@ def _power(selector: str) -> str:
     )
 
 
+_IO = {
+    "receive": ("network_receive_bytes_total", "network_receive_bytes_total"),
+    "transmit": ("network_transmit_bytes_total", "network_transmit_bytes_total"),
+    "read": ("disk_read_bytes_total", "disk_read_bytes_total"),
+    "write": ("disk_written_bytes_total", "disk_write_bytes_total"),
+}
+
+
+def _vm_queries(guests: list[str]) -> dict[str, str]:
+    selector = 'studio_vm=~"' + "|".join(guests) + '"'
+    mtime = 'node_textfile_mtime_seconds{file=~"(.*/)?proxmox-vms[.]prom"}'
+    fresh = (
+        f"and on(studio_server,job,instance) (time() - {mtime} >= 0 < 90) "
+        "and on(studio_server,job,instance) (node_textfile_scrape_error == 0)"
+    )
+    up = f"studio_vm_up{{{selector}}}"
+    running = f"and on(studio_server,studio_vm,job,instance) ({up} == 1) {fresh}"
+    queries = {
+        "vm_online": f"{up} {fresh}",
+        "vm_cpu": f"100 * studio_vm_cpu_utilization_ratio{{{selector}}} {running}",
+        "vm_memory": (
+            f"100 * studio_vm_memory_used_bytes{{{selector}}} / "
+            f"(studio_vm_memory_total_bytes{{{selector}}} > 0) {running}"
+        ),
+    }
+    for key, (_, metric) in _IO.items():
+        queries[f"vm_{key}"] = f"rate(studio_vm_{metric}{{{selector}}}[5m]) {running}"
+    return queries
+
+
+def _node_queries(nodes: list[str]) -> dict[str, str]:
+    selector = 'studio_server=~"' + "|".join(nodes) + '"'
+    fresh = (
+        "and on(studio_server) (time() - max by (studio_server) "
+        f"(timestamp(node_memory_MemTotal_bytes{{{selector}}})) < 90)"
+    )
+    queries = {
+        "host_online": (
+            f"min by (studio_server) (up{{{selector}}} and "
+            f"(time() - timestamp(up{{{selector}}}) < 90))"
+        ),
+        "host_cpu": (
+            "100 * (1 - avg by (studio_server) "
+            f'(rate(node_cpu_seconds_total{{{selector},mode="idle"}}[5m]))) {fresh}'
+        ),
+        "host_memory": (
+            f"100 * (1 - max by (studio_server) (node_memory_MemAvailable_bytes{{{selector}}})"
+            f" / max by (studio_server) (node_memory_MemTotal_bytes{{{selector}}})) {fresh}"
+        ),
+    }
+    for key, (metric, _) in _IO.items():
+        # Avoid counting virtual bridges, guest taps and disk partitions again.
+        devices = (
+            "en.*|eth[0-9]+|wl.*"
+            if metric.startswith("network")
+            else ("[sv]d[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+")
+        )
+        queries[f"host_{key}"] = (
+            f'sum by (studio_server) (rate(node_{metric}{{{selector},device=~"{devices}"}}[5m]))'
+            f" {fresh}"
+        )
+    return queries
+
+
+def _machine_readings(
+    config: MonitoringConfig, results: dict[str, list[_Series]], end: int
+) -> dict[tuple[str, str], float]:
+    readings = {}
+    for source in ("host", "vm"):
+        for field in ("online", "cpu", "memory", *_IO):
+            for row in results.get(f"{source}_{field}", []):
+                parent = row.metric.get("studio_server", "")
+                identity = row.metric.get("studio_vm", "") if source == "vm" else parent
+                owner = config.servers.get(identity)
+                if not owner or not owner.node or owner.proxmox != (source == "vm"):
+                    continue
+                if owner.proxmox and owner.host != parent:
+                    continue
+                if (value := row.readings().get(end)) is not None:
+                    readings[field, identity] = value
+    return readings
+
+
 def _servers(
     config: MonitoringConfig,
     results: dict[str, list[_Series]],
@@ -200,9 +283,10 @@ def _servers(
     midnight: int,
     samples: Mapping[int, Sample],
 ) -> list[ServerReadings]:
+    readings = _machine_readings(config, results, times[-1])
     gauges = {
         (key, row.metric.get("studio_server")): row.readings()
-        for key in ("host_cpu", "host_memory", "watts", "power")
+        for key in ("watts", "power")
         for row in results.get(key, [])
     }
     averages = {
@@ -239,12 +323,18 @@ def _servers(
             if row.metric["studio_server"] == key
         ]
         current = gauges.get(("power", key), {}).get(times[-1]) if server.power else None
+        online = readings.get(("online", key))
         servers.append(
             ServerReadings(
                 **server.model_dump(),
                 id=key,
-                cpu=gauges.get(("host_cpu", key), {}).get(times[-1]),
-                memory=gauges.get(("host_memory", key), {}).get(times[-1]),
+                online=bool(online) if online is not None else None,
+                cpu=readings.get(("cpu", key)),
+                memory=readings.get(("memory", key)),
+                receive_bytes_per_second=readings.get(("receive", key)),
+                transmit_bytes_per_second=readings.get(("transmit", key)),
+                read_bytes_per_second=readings.get(("read", key)),
+                write_bytes_per_second=readings.get(("write", key)),
                 gpus=sorted(gpus, key=lambda g: g.index),
                 watts=current,
                 power_average_seconds=averages.get(key),
@@ -297,22 +387,10 @@ class Monitoring:
             )
         # IDs are validated DNS labels from deployment settings, never request parameters.
         servers = self.config.servers
-        if nodes := [key for key, s in servers.items() if s.node]:
-            selector = 'studio_server=~"' + "|".join(nodes) + '"'
-            fresh = (
-                "and on(studio_server) (time() - max by (studio_server) "
-                f"(timestamp(node_memory_MemTotal_bytes{{{selector}}})) < 90)"
-            )
-            queries["host_cpu"] = (
-                "100 * (1 - avg by (studio_server) "
-                f'(rate(node_cpu_seconds_total{{{selector},mode="idle"}}[5m]))) {fresh}',
-                now,
-            )
-            queries["host_memory"] = (
-                f"100 * (1 - max by (studio_server) (node_memory_MemAvailable_bytes{{{selector}}})"
-                f" / max by (studio_server) (node_memory_MemTotal_bytes{{{selector}}})) {fresh}",
-                now,
-            )
+        if nodes := [key for key, s in servers.items() if s.node and not s.proxmox]:
+            queries.update({key: (expr, now) for key, expr in _node_queries(nodes).items()})
+        if guests := [key for key, s in servers.items() if s.proxmox]:
+            queries.update({key: (expr, now) for key, expr in _vm_queries(guests).items()})
         if gpus := [key for key, s in servers.items() if s.gpu]:
             selector = 'studio_server=~"' + "|".join(gpus) + '"'
             device = f'DCGM_FI_DEV_GPU_UTIL{{{selector},gpu=~"[0-9]{{1,3}}",UUID=~"GPU-.+"}}'
