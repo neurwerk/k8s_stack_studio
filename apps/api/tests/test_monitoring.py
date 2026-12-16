@@ -165,6 +165,45 @@ async def test_observed_utilization_and_meter_coverage(monkeypatch, gap):
     assert "GPU-private" not in result.model_dump_json()
 
 
+async def test_vm_readings_belong_to_configured_parent_and_keep_missing_values():
+    config = MonitoringConfig.model_validate(
+        {
+            "url": "http://prometheus",
+            "servers": {
+                "metal": {"name": "Host", "kind": "physical", "node": True},
+                "guest": {
+                    "name": "Guest",
+                    "kind": "vm",
+                    "host": "metal",
+                    "node": True,
+                    "proxmox": True,
+                },
+                "worker": {"name": "Worker", "kind": "vm", "host": "metal", "node": True},
+            },
+        }
+    )
+
+    def prometheus(request):
+        query = request.url.params["query"]
+        end = int(request.url.params["end"])
+        if "studio_vm_cpu_utilization_ratio" in query:
+            return matrix(
+                ({"studio_server": "metal", "studio_vm": "guest"}, [[end, "0"]]),
+                ({"studio_server": "other", "studio_vm": "guest"}, [[end, "71"]]),
+            )
+        if "avg by (studio_server)" in query and "node_cpu_seconds_total" in query:
+            return matrix(
+                ({"studio_server": "metal"}, [[end, "25"]]),
+                ({"studio_server": "worker"}, [[end, "60"]]),
+            )
+        return matrix()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(prometheus)) as client:
+        host, guest, worker = (await Monitoring(client, config, "UTC").overview("1h")).servers
+    assert (host.cpu, guest.cpu, worker.cpu) == (25, 0, 60)
+    assert guest.memory is None and guest.receive_bytes_per_second is None
+
+
 async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
     """Run the actual PromQL against single-event counters and a sub-bucket burst."""
     promtool = shutil.which("promtool")
@@ -173,7 +212,16 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
     config = MonitoringConfig.model_validate(
         {
             "url": "http://prometheus",
-            "servers": {"metal": {"name": "Host", "kind": "physical", "gpu": True}},
+            "servers": {
+                "metal": {"name": "Host", "kind": "physical", "gpu": True},
+                "guest": {
+                    "name": "Guest",
+                    "kind": "vm",
+                    "host": "metal",
+                    "node": True,
+                    "proxmox": True,
+                },
+            },
         }
     )
     async with httpx.AsyncClient() as client:
@@ -187,7 +235,14 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
     device = 'studio_server="metal",gpu="0",UUID="GPU-a"'
     host = 'studio_server="metal",studio_power_average_seconds="300"'
     power = _power('studio_server=~"metal|direct"')
+    vm = 'studio_server="metal",studio_vm="guest"'
     inputs = [
+        {"series": f"studio_vm_up{{{vm}}}", "values": "_x116 1 0 1 1 1"},
+        {"series": f"studio_vm_cpu_utilization_ratio{{{vm}}}", "values": "0.5+0x120"},
+        {
+            "series": 'node_textfile_mtime_seconds{studio_server="metal",file="proxmox-vms.prom"}',
+            "values": "_x116 3480+0x4",
+        },
         # A failed boundary plus missed scrapes between graph points.
         {"series": f"up{{{gateway}}}", "values": "1+0x100 0+0x7 1 0 1+0x9"},
         {"series": f"agentgateway_requests_total{{{gateway},{failure}}}", "values": "_x120 1"},
@@ -214,6 +269,9 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
 
     direct = ('studio_server="direct"', 120)
     checks = [
+        check(queries["vm_cpu"][0], "58m", (vm, 50)),
+        check(queries["vm_cpu"][0], "58m30s"),
+        check(queries["vm_cpu"][0], "59m30s"),
         check(_counts(300), "1h", (failure, 1), (rejection, 1)),
         check(_coverage(3600), "1h"),
         check(_coverage(300), "1h", ("", 1)),

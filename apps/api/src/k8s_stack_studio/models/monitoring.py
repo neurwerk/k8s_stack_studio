@@ -26,6 +26,7 @@ class Server(BaseModel):
     kind: Literal["physical", "vm"]
     host: ServerId | None = None
     node: bool = False
+    proxmox: bool = False
     gpu: bool = False
     power: bool = False
 
@@ -60,6 +61,8 @@ class MonitoringConfig(BaseModel):
         if self.url.username or self.url.password or self.url.query or self.url.fragment:
             raise InvalidMonitoringConfigError
         for server in self.servers.values():
+            if server.proxmox and (not server.host or not server.node):
+                raise InvalidMonitoringConfigError
             if server.kind == "vm" and server.power:
                 raise InvalidMonitoringConfigError
             if server.host is not None:
@@ -104,6 +107,11 @@ class ServerReadings(Server):
     """Per-host gauges and estimated energy since local midnight."""
 
     id: str
+    online: bool | None
+    receive_bytes_per_second: float | None
+    transmit_bytes_per_second: float | None
+    read_bytes_per_second: float | None
+    write_bytes_per_second: float | None
     cpu: float | None
     memory: float | None
     gpus: list[GPU]
