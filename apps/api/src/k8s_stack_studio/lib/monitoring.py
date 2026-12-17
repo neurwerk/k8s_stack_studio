@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import time
 from collections.abc import Mapping
 from datetime import datetime
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from k8s_stack_studio.models.monitoring import (
     GPU,
+    Filesystem,
     MonitoringConfig,
     Overview,
     Sample,
@@ -199,6 +201,7 @@ _IO = {
     "read": ("disk_read_bytes_total", "disk_read_bytes_total"),
     "write": ("disk_written_bytes_total", "disk_write_bytes_total"),
 }
+_MOUNTS = "/|/(boot|home|var|srv|data|opt)|/mnt/[a-zA-Z0-9_-]+"
 
 
 def _vm_queries(guests: list[str]) -> dict[str, str]:
@@ -212,6 +215,8 @@ def _vm_queries(guests: list[str]) -> dict[str, str]:
     running = f"and on(studio_server,studio_vm,job,instance) ({up} == 1) {fresh}"
     queries = {
         "vm_online": f"{up} {fresh}",
+        "vm_available": f"studio_vm_filesystem_avail_bytes{{{selector}}} {running}",
+        "vm_usable": f"studio_vm_filesystem_size_bytes{{{selector}}} {running}",
         "vm_cpu": f"100 * studio_vm_cpu_utilization_ratio{{{selector}}} {running}",
         "vm_memory": (
             f"100 * studio_vm_memory_used_bytes{{{selector}}} / "
@@ -226,11 +231,22 @@ def _vm_queries(guests: list[str]) -> dict[str, str]:
 def _node_queries(nodes: list[str]) -> dict[str, str]:
     selector = 'studio_server=~"' + "|".join(nodes) + '"'
     target = f'up{{{selector},job=~"node-exporter|studio-physical-hosts"}}'
+    disks = f'{selector},mountpoint=~"{_MOUNTS}",fstype=~"ext[234]|xfs|btrfs|zfs"'
+    available = f"node_filesystem_avail_bytes{{{disks}}}"
+    valid = (
+        f"and (time() - timestamp({available}) < 90) "
+        f"and (node_filesystem_device_error{{{disks}}} == 0)"
+    )
     fresh = (
         "and on(studio_server) (time() - max by (studio_server) "
         f"(timestamp(node_memory_MemTotal_bytes{{{selector}}})) < 90)"
     )
     queries = {
+        "host_available": f"{available} {valid}",
+        "host_usable": (
+            f"(node_filesystem_size_bytes{{{disks}}} - node_filesystem_free_bytes{{{disks}}}"
+            f" + {available}) {valid}"
+        ),
         "host_online": (
             f"min by (studio_server) ({target} and (time() - timestamp({target}) < 90))"
         ),
@@ -257,6 +273,45 @@ def _node_queries(nodes: list[str]) -> dict[str, str]:
     return queries
 
 
+def _machine_id(config: MonitoringConfig, source: str, row: _Series) -> str | None:
+    parent = row.metric.get("studio_server", "")
+    identity = row.metric.get("studio_vm", "") if source == "vm" else parent
+    owner = config.servers.get(identity)
+    if not owner or not owner.node or owner.proxmox != (source == "vm"):
+        return None
+    if owner.proxmox and owner.host != parent:
+        return None
+    return identity
+
+
+def _filesystems(
+    config: MonitoringConfig, results: dict[str, list[_Series]], end: int
+) -> dict[str, list[Filesystem]]:
+    volumes: dict[tuple[str, str], dict[str, list[float]]] = {}
+    for source in ("host", "vm"):
+        for field in ("available", "usable"):
+            for row in results.get(f"{source}_{field}", []):
+                identity = _machine_id(config, source, row)
+                mount = row.metric.get("mountpoint", "")
+                value = row.readings().get(end)
+                if identity and value is not None and re.fullmatch(_MOUNTS, mount):
+                    pair = volumes.setdefault((identity, mount), {})
+                    pair.setdefault(field, []).append(value)
+    disks: dict[str, list[Filesystem]] = {}
+    for (identity, mount), pair in sorted(volumes.items()):
+        # Ambiguous mountpoints and incomplete readings must not be summed.
+        match pair:
+            case {"available": [available], "usable": [usable]} if (
+                available <= usable and usable > 0
+            ):
+                disks.setdefault(identity, []).append(
+                    Filesystem(
+                        mountpoint=mount, available_bytes=int(available), usable_bytes=int(usable)
+                    )
+                )
+    return disks
+
+
 def _machine_readings(
     config: MonitoringConfig, results: dict[str, list[_Series]], end: int
 ) -> dict[tuple[str, str], float]:
@@ -264,12 +319,7 @@ def _machine_readings(
     for source in ("host", "vm"):
         for field in ("online", "cpu", "memory", *_IO):
             for row in results.get(f"{source}_{field}", []):
-                parent = row.metric.get("studio_server", "")
-                identity = row.metric.get("studio_vm", "") if source == "vm" else parent
-                owner = config.servers.get(identity)
-                if not owner or not owner.node or owner.proxmox != (source == "vm"):
-                    continue
-                if owner.proxmox and owner.host != parent:
+                if not (identity := _machine_id(config, source, row)):
                     continue
                 if (value := row.readings().get(end)) is not None:
                     readings[field, identity] = value
@@ -284,6 +334,7 @@ def _servers(
     samples: Mapping[int, Sample],
 ) -> list[ServerReadings]:
     readings = _machine_readings(config, results, times[-1])
+    disks = _filesystems(config, results, times[-1])
     gauges = {
         (key, row.metric.get("studio_server")): row.readings()
         for key in ("watts", "power")
@@ -335,6 +386,7 @@ def _servers(
                 transmit_bytes_per_second=readings.get(("transmit", key)),
                 read_bytes_per_second=readings.get(("read", key)),
                 write_bytes_per_second=readings.get(("write", key)),
+                filesystems=disks.get(key, []),
                 gpus=sorted(gpus, key=lambda g: g.index),
                 watts=current,
                 power_average_seconds=averages.get(key),

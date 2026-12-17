@@ -298,6 +298,35 @@ function GPUUsage({ servers, range }: { servers: ServerReadings[]; range: Monito
   </section>;
 }
 
+function DiskSpace({ server }: { server: ServerReadings }) {
+  const t = useTranslations("monitoring");
+  const locale = useLocale();
+  const disks = server.filesystems;
+  if (!disks?.length) return missing;
+  const root = disks.find((disk) => disk.mountpoint === "/");
+  function space(bytes: number) {
+    if (bytes === 0) return "0 B";
+    const unit = bytes >= 2 ** 30 ? 3 : bytes >= 2 ** 20 ? 2 : bytes >= 1024 ? 1 : 0;
+    const units = ["B", "KiB", "MiB", "GiB"] as const;
+    return `${(bytes / 1024 ** unit).toLocaleString(locale, { maximumFractionDigits: 1 })} ${units[unit]}`;
+  }
+  return <details className="whitespace-nowrap">
+    <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+      aria-label={`${server.name} · ${t("diskAvailable")}`}>
+      {root ? `/ · ${space(root.available_bytes)}` : t("volumes", { count: disks.length })}
+    </summary>
+    <ul className="mt-2 space-y-2 text-left text-xs">
+      {disks.map((disk) => <li key={disk.mountpoint}>
+        <div className="font-medium">{disk.mountpoint}</div>
+        <div>{space(disk.available_bytes)} / {space(disk.usable_bytes)}</div>
+        <div className="text-muted-foreground">{t("diskUsed", {
+          value: percentage(100 * (1 - disk.available_bytes / disk.usable_bytes), locale),
+        })}</div>
+      </li>)}
+    </ul>
+  </details>;
+}
+
 function Infrastructure({ servers }: { servers: ServerReadings[] }) {
   const t = useTranslations("monitoring");
   const locale = useLocale();
@@ -329,6 +358,7 @@ function Infrastructure({ servers }: { servers: ServerReadings[] }) {
           </span>)}</td>
         <td className={cell}>{server.node && percentage(server.cpu, locale)}</td>
         <td className={cell}>{server.node && percentage(server.memory, locale)}</td>
+        <td className={cell}>{server.node && <DiskSpace server={server} />}</td>
         <td className={cell}>{server.node && rate(server.receive_bytes_per_second, true)}</td>
         <td className={cell}>{server.node && rate(server.transmit_bytes_per_second, true)}</td>
         <td className={cell}>{server.node && rate(server.read_bytes_per_second)}</td>
@@ -349,6 +379,7 @@ function Infrastructure({ servers }: { servers: ServerReadings[] }) {
         <th className="py-3 pr-4">{t("server")}</th><th>{t("type")}</th>
         {nodes && <>
           <th>{t("status")}</th><th className={cell}>CPU</th><th className={cell}>RAM</th>
+          <th className={cell}>{t("diskAvailable")}</th>
           <th className={cell}>{t("receive")}<br />Mbps</th>
           <th className={cell}>{t("transmit")}<br />Mbps</th>
           <th className={cell}>{t("diskRead")}<br />MB/s</th>
