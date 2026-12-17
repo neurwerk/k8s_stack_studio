@@ -8,4 +8,4 @@ This repository owns the Next.js web app, Python API, database schema, and their
 - [Development](development/README.md): local environment and quality checks.
 - [Operations](operations/README.md): configuration, verification, releases, and recovery ownership.
 
-See the shared [platform architecture](https://github.com/neurwerk/docs/blob/main/dev/architecture/README.md) for the surrounding services.
+See the shared [platform architecture](https://github.com/neurwerk/docs_dev/blob/main/architecture/README.md) for the surrounding services.
