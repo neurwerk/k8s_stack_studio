@@ -103,6 +103,14 @@ class GPU(BaseModel):
     partial: bool
 
 
+class Filesystem(BaseModel):
+    """Space available to applications, excluding reserved blocks."""
+
+    mountpoint: str
+    available_bytes: int
+    usable_bytes: int
+
+
 class ServerReadings(Server):
     """Per-host gauges and estimated energy since local midnight."""
 
@@ -112,6 +120,7 @@ class ServerReadings(Server):
     transmit_bytes_per_second: float | None
     read_bytes_per_second: float | None
     write_bytes_per_second: float | None
+    filesystems: list[Filesystem]
     cpu: float | None
     memory: float | None
     gpus: list[GPU]

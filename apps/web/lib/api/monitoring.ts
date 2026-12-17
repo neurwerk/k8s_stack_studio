@@ -39,6 +39,7 @@ export interface ServerReadings {
   transmit_bytes_per_second: number | null;
   read_bytes_per_second: number | null;
   write_bytes_per_second: number | null;
+  filesystems?: { mountpoint: string; available_bytes: number; usable_bytes: number }[];
   gpu: boolean;
   power: boolean;
   gpus: GPU[];

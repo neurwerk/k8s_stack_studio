@@ -186,6 +186,16 @@ async def test_vm_readings_belong_to_configured_parent_and_keep_missing_values()
     def prometheus(request):
         query = request.url.params["query"]
         end = int(request.url.params["end"])
+        if "studio_vm_filesystem_" in query:
+            labels = {"studio_server": "metal", "studio_vm": "guest"}
+            available = "avail_bytes" in query
+            return matrix(
+                ({**labels, "mountpoint": "/"}, [[end, "0" if available else "100"]]),
+                ({**labels, "mountpoint": "/data"}, [[end, "12" if available else "20"]]),
+                ({**labels, "mountpoint": "/var"}, [[end, "1"]]),
+                ({**labels, "mountpoint": "/var"}, [[end, "2"]]),
+                ({**labels, "mountpoint": "/", "studio_server": "other"}, [[end, "8"]]),
+            )
         if "studio_vm_cpu_utilization_ratio" in query:
             return matrix(
                 ({"studio_server": "metal", "studio_vm": "guest"}, [[end, "0"]]),
@@ -202,6 +212,11 @@ async def test_vm_readings_belong_to_configured_parent_and_keep_missing_values()
         host, guest, worker = (await Monitoring(client, config, "UTC").overview("1h")).servers
     assert (host.cpu, guest.cpu, worker.cpu) == (25, 0, 60)
     assert guest.memory is None and guest.receive_bytes_per_second is None
+    assert [(d.mountpoint, d.available_bytes, d.usable_bytes) for d in guest.filesystems] == [
+        ("/", 0, 100),
+        ("/data", 12, 20),
+    ]
+    assert not host.filesystems and not worker.filesystems
 
 
 async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
@@ -238,7 +253,14 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
     vm = 'studio_server="metal",studio_vm="guest"'
     machine = 'studio_server="metal"'
     exporter = f'{machine},job="studio-physical-hosts",instance="host:9100"'
+    disk = f'{exporter},mountpoint="/",fstype="ext4"'
+    guest_disk = f'{vm},mountpoint="/"'
     inputs = [
+        {"series": f"node_filesystem_size_bytes{{{disk}}}", "values": "100+0x120"},
+        {"series": f"node_filesystem_free_bytes{{{disk}}}", "values": "40+0x120"},
+        {"series": f"node_filesystem_avail_bytes{{{disk}}}", "values": "35+0x120"},
+        {"series": f"node_filesystem_device_error{{{disk}}}", "values": "0+0x120"},
+        {"series": f"studio_vm_filesystem_avail_bytes{{{guest_disk}}}", "values": "8+0x120"},
         {"series": f"up{{{exporter}}}", "values": "_x118 1 0 stale"},
         {"series": f'up{{{machine},job="dcgm",instance="host:9400"}}', "values": "_x118 0 1 1"},
         {"series": f"node_memory_MemTotal_bytes{{{exporter}}}", "values": "1000+0x120"},
@@ -283,6 +305,19 @@ async def test_first_gateway_failure_and_sustained_gpu_load(tmp_path):
 
     direct = ('studio_server="direct"', 120)
     checks = [
+        check(queries["host_usable"][0], "59m", (disk, 95)),
+        check(
+            queries["host_available"][0],
+            "59m",
+            (f'__name__="node_filesystem_avail_bytes",{disk}', 35),
+        ),
+        check(
+            queries["vm_available"][0],
+            "58m",
+            (f'__name__="studio_vm_filesystem_avail_bytes",{guest_disk}', 8),
+        ),
+        check(queries["vm_available"][0], "58m30s"),
+        check(queries["vm_available"][0], "59m30s"),
         check(queries["host_receive"][0], "59m", (machine, 10)),
         check(queries["host_transmit"][0], "59m", (machine, 20)),
         check(queries["host_online"][0], "59m", (machine, 1)),
