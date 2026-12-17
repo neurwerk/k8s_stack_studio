@@ -24,7 +24,7 @@ The [browser guard](../../apps/web/components/auth-guard.tsx) fetches `/api/sess
 | Gateway overview | User view filtered by gateway permissions; administrative view requires `gateway-admin` | [gateway controller](../../apps/api/src/k8s_stack_studio/controllers/gateway.py) |
 | MCP setup | `mcp-admin`; tool discovery also uses caller permissions and native connection rights | [setup controller](../../apps/api/src/k8s_stack_studio/controllers/mcp_setup.py) |
 
-Public exceptions include `/api/version`, approved inspection-trust assets, and the GET OAuth popup callback. `/gateway/model-discovery` bypasses Studio sign-in middleware but verifies the original credential through the bridge and filters the catalog by invocation permissions. It is not an anonymous model list. See [model discovery](../../apps/api/src/k8s_stack_studio/controllers/model_discovery.py) and shared [authentication guidance](https://github.com/neurwerk/docs/blob/main/dev/authentication/README.md).
+Public exceptions include `/api/version`, approved inspection-trust assets, and the GET OAuth popup callback. `/gateway/model-discovery` bypasses Studio sign-in middleware but verifies the original credential through the bridge and filters the catalog by invocation permissions. It is not an anonymous model list. See [model discovery](../../apps/api/src/k8s_stack_studio/controllers/model_discovery.py) and shared [authentication guidance](https://github.com/neurwerk/docs_dev/blob/main/architecture/authentication.md).
 
 ## Service and state ownership
 
