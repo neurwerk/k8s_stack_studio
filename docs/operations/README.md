@@ -2,7 +2,7 @@
 
 ## Configuration and deployment owners
 
-Base's [Studio charts](https://github.com/neurwerk/k8s_stack_base/tree/main/charts/studio) own Services, HTTP routing, certificates, network access, Secret references, and process startup. Client repositories select the compatible platform release and values. Tooling owns credential provisioning through the shared [OpenBao procedure](https://github.com/neurwerk/docs/blob/main/dev/operations/openbao.md).
+Base's [Studio charts](https://github.com/neurwerk/k8s_stack_base/tree/main/charts/studio) own Services, HTTP routing, certificates, network access, Secret references, and process startup. Client repositories select the compatible platform release and values. Tooling owns credential provisioning through the shared [OpenBao procedure](https://github.com/neurwerk/docs_dev/blob/main/operations/openbao.md).
 
 [API Settings](../../apps/api/src/k8s_stack_studio/config/settings.py) load environment variables, normally prefixed `K8S_STUDIO_`; dependency injection caches settings per process. Change deployment configuration through its owner and restart affected processes through the deployment workflow. Browser OIDC values are written at web-container startup by [the entrypoint](../../apps/web/docker-entrypoint.sh).
 
@@ -39,6 +39,6 @@ The management listener exposes `/metrics`. Application and OAuth transport logg
 
 ## Releases and recovery
 
-[The release workflow](../../.github/workflows/build-push.yaml) accepts exact `vX.Y.Z` tags, checks matching API/Web/lockfile versions, runs the quality workflow, and publishes separate API and Web images with digest references in the GitHub Release. Follow shared [image release guidance](https://github.com/neurwerk/docs/blob/main/dev/operations/image-releases.md); Base owns adoption of the image pins.
+[The release workflow](../../.github/workflows/build-push.yaml) accepts exact `vX.Y.Z` tags, checks matching API/Web/lockfile versions, runs the quality workflow, and publishes separate API and Web images with digest references in the GitHub Release. Follow shared [image release guidance](https://github.com/neurwerk/docs_dev/blob/main/operations/image-releases.md); Base owns adoption of the image pins.
 
-Studio migrations are forward-only. Reverting an image does not undo the database schema or MCP publication effects. Recovery must use the selected release's supported path and account for Studio PostgreSQL state, shared credentials, and ContextForge-owned connections. Follow shared [upgrade and recovery guidance](https://github.com/neurwerk/docs/blob/main/dev/operations/upgrades.md) for compatibility, backup ownership, and post-deployment checks.
+Studio migrations are forward-only. Reverting an image does not undo the database schema or MCP publication effects. Recovery must use the selected release's supported path and account for Studio PostgreSQL state, shared credentials, and ContextForge-owned connections. Follow shared [upgrade and recovery guidance](https://github.com/neurwerk/docs_dev/blob/main/operations/upgrades.md) for compatibility, backup ownership, and post-deployment checks.
