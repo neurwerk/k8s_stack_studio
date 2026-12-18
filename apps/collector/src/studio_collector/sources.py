@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import httpx
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 from pydantic.alias_generators import to_camel
 
 from studio_collector.models import (
@@ -18,12 +18,14 @@ from studio_collector.models import (
     UsageRow,
 )
 
+DISPATCH = "neurwerk.dispatch_attempted"
+
 
 class NativeGroup(LlmCounters):
     """Validate native accounting without coercing request/token counts."""
 
     model_config = ConfigDict(extra="ignore", alias_generator=to_camel)
-    group: dict[str, str | bool | None]
+    group: dict[str, str | StrictBool | None]
     requests: int = Field(ge=0, strict=True)
     total_tokens: int = Field(alias="totalTokens", ge=0, strict=True)
     cost: Amount | None = None
@@ -61,7 +63,7 @@ class LlmSource:
         self, start: datetime, end: datetime, attributes: dict[str, str] | None = None
     ) -> list[UsageRow]:
         """Read a half-open interval, optionally narrowed for request-ID lookup."""
-        keys = [*ATTRIBUTES.values(), "neurwerk.token_usage_known", "neurwerk.cost_known"]
+        keys = [*ATTRIBUTES.values(), DISPATCH, "neurwerk.token_usage_known", "neurwerk.cost_known"]
         payload = {
             "timeRange": {
                 "from": start.astimezone(UTC).isoformat(),
@@ -88,6 +90,7 @@ class LlmSource:
         seen: set[tuple[tuple[str, str | bool | None], ...]] = set()
         for item in summary.groups:
             group = item.group
+            group.setdefault(DISPATCH, None)
             identity = tuple(sorted(group.items()))
             if group.keys() != keys or identity in seen:
                 raise SourceError
@@ -95,14 +98,17 @@ class LlmSource:
             # The source must not widen an authenticated request-ID lookup.
             if any(group.get(key) != value for key, value in attributes.items() if key in keys):
                 raise SourceError
+            # An upgrade is a connection, never an inference operation.
+            if group["neurwerk.transport"] == "websocket":
+                continue
             dimensions = Dimensions.model_validate(
                 {
                     "model": group["requestModel"],
                     **{name: group[key] for name, key in ATTRIBUTES.items()},
                 }
             )
-            # Upgraded connections are not model operations. The event source owns those.
-            if dimensions.transport == "websocket":
+            # Dispatch gates identity-v2 operations only. Never change historical grouping.
+            if dimensions.identity_source is not None and not _known(group[DISPATCH]):
                 continue
             row = result.setdefault(dimensions, UsageRow(dimensions=dimensions))
             row.add_counters(item, item.requests)

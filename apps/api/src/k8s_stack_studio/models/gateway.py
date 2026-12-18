@@ -67,9 +67,9 @@ class GatewayEndpoint(GatewayModel):
     id: Identifier
     url: str = Field(min_length=1, max_length=2048)
     entry_mode: Literal["api", "forward_proxy"]
-    caller_auth_modes: list[Literal["oidc_bearer", "neurwerk_bearer", "proxy_basic"]] = Field(
-        min_length=1, max_length=3
-    )
+    caller_auth_modes: list[
+        Literal["oidc_bearer", "neurwerk_bearer", "proxy_basic", "github_bearer"]
+    ] = Field(min_length=1, max_length=2)
     identity_header: Literal["Authorization", "Authorization-Neurwerk", "Proxy-Authorization"]
     provider_credential_source: CredentialSource
     projection_destination_ids: list[Identifier] | None = Field(
@@ -87,20 +87,27 @@ class GatewayEndpoint(GatewayModel):
     @model_validator(mode="after")
     def fixed_credentials(self) -> Self:
         """Each endpoint fixes both identity location and provider credential source."""
-        expected = (
-            "Proxy-Authorization"
-            if self.entry_mode == "forward_proxy"
-            else "Authorization-Neurwerk"
-            if self.provider_credential_source == "override"
-            else "Authorization"
-        )
-        if self.identity_header != expected or (
-            self.entry_mode == "forward_proxy" and self.provider_credential_source != "override"
-        ):
-            raise GatewayDocumentError
-        if self.id == COPILOT_PROXY_ID and (
-            self.entry_mode != "forward_proxy" or self.caller_auth_modes != ["proxy_basic"]
-        ):
+        if self.entry_mode == "forward_proxy":
+            if self.provider_credential_source != "override":
+                raise GatewayDocumentError
+            if self.caller_auth_modes == ["proxy_basic"]:
+                expected = "Proxy-Authorization"
+            elif self.id == COPILOT_PROXY_ID and self.caller_auth_modes == ["github_bearer"]:
+                expected = "Authorization"
+            else:
+                raise GatewayDocumentError
+        else:
+            if self.id == COPILOT_PROXY_ID or not set(self.caller_auth_modes) <= {
+                "neurwerk_bearer",
+                "oidc_bearer",
+            }:
+                raise GatewayDocumentError
+            expected = (
+                "Authorization-Neurwerk"
+                if self.provider_credential_source == "override"
+                else "Authorization"
+            )
+        if self.identity_header != expected:
             raise GatewayDocumentError
         projection = self.projection_destination_ids
         if projection is not None and (

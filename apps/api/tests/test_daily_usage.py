@@ -55,8 +55,10 @@ async def daily_api():
     [
         (False, "self", 200),
         (False, "other", 403),
+        (False, "gh:v1:" + "a" * 64, 403),
         (False, None, 403),
         (True, "other", 200),
+        (True, "gh:v1:" + "a" * 64, 200),
         (True, None, 200),
     ],
 )
@@ -88,6 +90,17 @@ async def test_account_wide_reports_require_admin(daily_api, path):
     assert not reader.mock_calls
 
 
+async def test_usage_filter_preserves_the_full_producer_identifier(daily_api):
+    client, reader, _ = daily_api
+    identifier = "x" * 256
+    route = "/api/users/self/usage/daily"
+    assert (await client.get(route, params={"requested_model": identifier})).status_code == 200
+    assert reader.fetch_daily_usage.call_args.args[-1].requested_model == identifier
+    oversized = await client.get(route, params={"requested_model": identifier + "x"})
+    assert oversized.status_code == 422
+    reader.fetch_daily_usage.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     "params",
     [
@@ -95,6 +108,8 @@ async def test_account_wide_reports_require_admin(daily_api, path):
         {"user_id": "other"},
         {"attributes": '{"agentgateway.user":"other"}'},
         {"kind": "other"},
+        {"identity_assurance": "verified"},
+        {"transport": "websocket", "request_id": "upgrade"},
         {"start": "bad-date"},
     ],
 )

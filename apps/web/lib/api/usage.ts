@@ -33,7 +33,7 @@ export interface UsagePeriod {
   total_tokens: number;
   cost_usd: number;
   usage_cost_usd?: number;
-  request_scope?: "native_llm_records" | "mcp_calls";
+  request_scope?: "llm_records" | "mcp_calls";
   accounting?: UsageAccounting;
 }
 
@@ -75,9 +75,38 @@ export interface UsageSource extends UsagePeriod {
   name_status?: "not_looked_up" | "unavailable" | "resolved";
 }
 
+export interface UsageByEvidence extends UsagePeriod, Pick<GatewayMetadata, "identity_source" | "identity_assurance" | "identity_mode"> {
+  credential_kind: string | null;
+  transport: "http" | "sse" | "websocket" | null;
+  provider_outcome: "completed" | "failed" | "incomplete" | "cancelled" | "unknown" | null;
+  validation: "accepted" | "rejected" | "unknown" | null;
+  delivery: "delivered" | "partial" | "withheld" | "failed" | "unknown" | null;
+  usage_evidence: "validated" | "unavailable" | "unvalidated" | null;
+}
+
+export interface InspectionCounts {
+  user_id: string;
+  identity_source: NonNullable<GatewayMetadata["identity_source"]>;
+  identity_assurance: NonNullable<GatewayMetadata["identity_assurance"]>;
+  identity_mode: GatewayMetadata["identity_mode"];
+  credential_kind: "personal" | "managed" | null;
+  transport: "http" | "sse" | "websocket";
+  blocked: number;
+  validated: number;
+  interrupted: number;
+  failed: number;
+  incomplete: number;
+}
+
+export interface InspectionReport {
+  coverage: UsageCoverage;
+  rows: InspectionCounts[];
+}
+
 export interface UsagePersonSources {
   user_id: string | null;
   total: UsagePeriod;
+  evidence: UsageByEvidence[];
   apps: UsageSource[];
   credentials: UsageSource[];
 }
@@ -89,7 +118,9 @@ export interface UsageSources {
   apps: UsageSource[];
   credentials: UsageSource[];
   origins: UsageSource[];
+  evidence: UsageByEvidence[];
   people: UsagePersonSources[];
+  inspection: InspectionReport | null;
   key_name_enrichment?: {
     eligible_keys: number;
     looked_up_keys: number;

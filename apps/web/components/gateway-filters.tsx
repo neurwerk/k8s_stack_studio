@@ -7,6 +7,9 @@ export function GatewayClassificationFilters({ value, onChange }: {
 }) {
   const t = useTranslations("gatewayFilters");
   const selectors = [
+    ["identity_source", t("identitySource"), { "keycloak-jwt": "Keycloak JWT", "neurwerk-api-key": t("neurwerkKey"), "github-account": "GitHub" }],
+    ["identity_assurance", t("assurance"), { authenticated: t("authenticated"), "provider-attributed": t("attributed") }],
+    ["identity_mode", t("identityMode"), { linked: t("linked"), provider: t("providerOnly") }],
     ["credential_kind", t("platform"), { personal: t("personal"), managed: t("managed") }],
     ["billing_classification", t("billing"), {global_api: t("global_api"), override_api: t("override_api"), subscription: t("subscription"), self_hosted: t("self_hosted"), unknown: t("unknown")}],
     ["provider_credential_source", t("provider"), { global: t("global"), override: t("override"), none: t("none") }],
@@ -38,7 +41,8 @@ export function GatewayClassificationFilters({ value, onChange }: {
       <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {identifiers.map(([key, label]) => <label key={key} className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
           {label}
-          <input aria-label={label} className="input input-bordered w-full bg-base-100 text-sm" maxLength={255} value={value[key] ?? ""}
+          <input aria-label={label} className="input input-bordered w-full bg-base-100 text-sm" maxLength={256} value={value[key] ?? ""}
+            disabled={key === "request_id" && value.transport === "websocket"}
             onChange={(event) => { onChange({ ...value, [key]: event.target.value }); }} />
         </label>)}
       </div>

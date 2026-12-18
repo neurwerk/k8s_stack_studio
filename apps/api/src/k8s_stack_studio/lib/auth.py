@@ -21,6 +21,7 @@ from fastapi_keycloak_middleware import (
 )
 from starlette.authentication import AuthenticationError, BaseUser
 from starlette.types import ASGIApp, Receive, Scope, Send
+from studio_collector.models import is_platform_subject
 
 from k8s_stack_studio.config.settings import Settings
 from k8s_stack_studio.lib.gateway_trust import TRUST_PUBLIC_PATTERNS, is_public_trust_path
@@ -61,7 +62,11 @@ async def _map_principal(claims: dict[str, Any]) -> StudioPrincipal:
     subject = claims.get("sub")
     realm_access = claims.get("realm_access")
     roles = realm_access.get("roles") if isinstance(realm_access, dict) else None
-    if not isinstance(subject, str) or not subject or not isinstance(roles, list):
+    if (
+        not isinstance(subject, str)
+        or not is_platform_subject(subject)
+        or not isinstance(roles, list)
+    ):
         raise ValueError("verified token is missing subject or realm roles")
     valid_roles = [role for role in roles if isinstance(role, str)]
     if len(valid_roles) != len(roles):

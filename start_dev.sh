@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Isolated local Compose environment. No cluster access or imported secrets.
 set -euo pipefail
-root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 show_demo_password() {
   local name value
   while IFS='=' read -r name value; do
@@ -26,6 +26,7 @@ python3 "$root/dev/init-env.py"
 project=studio-dev
 if [[ "$root" == */.worktrees/* ]]; then
   project="$(basename "$root")"
+  export IDENTITY_BRIDGE_CONTEXT="${IDENTITY_BRIDGE_CONTEXT:-../../identity_bridge}"
 fi
 compose=(docker --context default compose --project-name "${STUDIO_DEV_PROJECT:-$project}" \
   --env-file "$root/.dev-local/credentials.env" -f "$root/docker-compose.dev.yaml")
@@ -34,13 +35,23 @@ case "$action" in
   logs) exec "${compose[@]}" logs --follow api web ;;
 esac
 "${compose[@]}" config --quiet
-"${compose[@]}" build api web pii-sim
+"${compose[@]}" build api web pii-sim bridge
 "${compose[@]}" up --detach --wait postgres keycloak
 "${compose[@]}" run --rm --no-deps keycloak-setup
-if [[ "$("${compose[@]}" exec -T postgres psql -U keycloak -d postgres -tAc \
-  "SELECT 1 FROM pg_database WHERE datname = 'studio'")" != 1 ]]; then
-  "${compose[@]}" exec -T postgres createdb -U keycloak studio
-fi
+"${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U keycloak -d postgres <<'SQL'
+\getenv studio_password STUDIO_DB_PASSWORD
+SELECT format('CREATE ROLE studio LOGIN NOSUPERUSER PASSWORD %L', :'studio_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'studio') \gexec
+SELECT 'CREATE DATABASE studio OWNER studio'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'studio') \gexec
+\getenv bridge_password BRIDGE_DB_PASSWORD
+SELECT format('CREATE ROLE api_key_bridge LOGIN NOSUPERUSER PASSWORD %L', :'bridge_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'api_key_bridge') \gexec
+SELECT 'CREATE DATABASE api_key_bridge OWNER api_key_bridge'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'api_key_bridge') \gexec
+REVOKE ALL ON DATABASE studio, api_key_bridge FROM PUBLIC;
+SQL
+"${compose[@]}" run --rm --no-deps bridge identity-bridge-init-db
 "${compose[@]}" run --rm --no-deps api uv run --no-sync python -c \
   'from k8s_stack_studio.notice_store import main; main()'
 if [[ "$action" == setup ]]; then

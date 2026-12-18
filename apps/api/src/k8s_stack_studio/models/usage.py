@@ -6,7 +6,15 @@ from datetime import date, datetime
 from typing import Literal, cast, get_args, override
 
 from pydantic import BaseModel, Field
-from studio_collector.models import Kind, UsageRow
+from studio_collector.models import (
+    Evidence,
+    IdentityAssurance,
+    IdentityMode,
+    IdentitySource,
+    Kind,
+    Transport,
+    UsageRow,
+)
 
 from k8s_stack_studio.models.gateway_metadata import BillingClassification
 
@@ -77,7 +85,7 @@ class UsagePeriod(BaseModel):
     requests: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
     cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
-    request_scope: Literal["native_llm_records", "mcp_calls"] = "native_llm_records"
+    request_scope: Literal["llm_records", "mcp_calls"] = "llm_records"
     usage_cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
     accounting: PeriodAccounting = Field(default_factory=PeriodAccounting)
 
@@ -88,7 +96,10 @@ class UsagePeriod(BaseModel):
         self.cost_usd += float(row.cost_usd)
         self.accounting.tokens.add(row.total_tokens, float(row.requests), float(row.tokens_known))
         billing = row.dimensions.billing_classification
-        covered = billing in ("subscription", "self_hosted")
+        covered = row.dimensions.transport != "websocket" and billing in (
+            "subscription",
+            "self_hosted",
+        )
         # A reported zero has the same evidence at every aggregation grain.
         self.accounting.cost_usd.add(
             float(row.cost_usd), float(row.requests), float(row.cost_known)
@@ -197,13 +208,44 @@ class UsageSource(UsagePeriod):
     name_status: Literal["not_looked_up", "unavailable", "resolved"] = "not_looked_up"
 
 
+class UsageByEvidence(UsagePeriod, Evidence):
+    """Keep authentication, attribution and dispatch outcomes separate within each total."""
+
+    credential_kind: str | None
+    transport: Transport | None
+
+
+class InspectionCounts(BaseModel):
+    """Observed inspection outcomes, independent of all inference measures."""
+
+    user_id: str
+    identity_source: IdentitySource
+    identity_assurance: IdentityAssurance
+    identity_mode: IdentityMode | None
+    credential_kind: Literal["personal", "managed"] | None
+    transport: Transport
+    blocked: int
+    validated: int
+    interrupted: int
+    failed: int
+    incomplete: int
+
+
+class InspectionReport(BaseModel):
+    """Coverage applies only to the scoped inspection counts."""
+
+    coverage: Coverage
+    rows: list[InspectionCounts]
+
+
 class UsagePersonSources(BaseModel):
-    """Independent app and credential breakdowns of the same person's usage."""
+    """Independent breakdowns of the same principal's usage."""
 
     user_id: str | None
     total: UsagePeriod = Field(default_factory=UsagePeriod)
     apps: list[UsageSource] = Field(default_factory=list)
     credentials: list[UsageSource] = Field(default_factory=list)
+    evidence: list[UsageByEvidence] = Field(default_factory=list)
 
 
 class UsageNameEnrichment(BaseModel):
@@ -225,6 +267,8 @@ class UsageSourcesResponse(BaseModel):
     apps: list[UsageSource]
     credentials: list[UsageSource]
     origins: list[UsageSource] = Field(default_factory=list)
+    evidence: list[UsageByEvidence] = Field(default_factory=list)
     people: list[UsagePersonSources] = Field(default_factory=list)
+    inspection: InspectionReport | None = None
     key_name_enrichment: UsageNameEnrichment = Field(default_factory=UsageNameEnrichment)
     coverage: Coverage = Field(default_factory=Coverage)
