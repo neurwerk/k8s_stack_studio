@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Literal
-from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import asyncpg
 
 from studio_collector.calendar import midnight
-from studio_collector.events import InspectionBatch
-from studio_collector.models import Kind, LlmCounters, SourceError, StoreError, UsageRow
+from studio_collector.models import Kind, LlmCounters, StoreError, UsageRow
 from studio_collector.pricing import Catalogue
 
 WRITER_LOCK = 819402561
-Source = Literal["llm", "mcp", "websocket", "inspection"]
+Source = Literal["llm", "mcp", "websocket"]
 MEASURES = ("requests", "total_tokens", "tokens_known", "cost_usd", "cost_known")
 LLM_COUNTERS = tuple(LlmCounters.model_fields)
 TABLES = {
@@ -39,13 +37,13 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
                 timezone text NOT NULL
             );
             CREATE TABLE IF NOT EXISTS usage_source_status (
-                kind text PRIMARY KEY,
+                kind text PRIMARY KEY CHECK(kind IN ('llm', 'mcp')),
                 attempted_at timestamptz NOT NULL,
                 succeeded_at timestamptz,
                 failed boolean NOT NULL DEFAULT false
             );
             CREATE TABLE IF NOT EXISTS usage_bucket_status (
-                kind text NOT NULL,
+                kind text NOT NULL CHECK(kind IN ('llm', 'mcp')),
                 bucket_start timestamptz NOT NULL,
                 bucket_end timestamptz NOT NULL,
                 collected_through timestamptz NOT NULL,
@@ -53,28 +51,19 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
                 pricing jsonb,
                 PRIMARY KEY(kind, bucket_start)
             );
-            CREATE TABLE IF NOT EXISTS usage_dispatches (
-                id uuid PRIMARY KEY,
-                fingerprint bytea NOT NULL CHECK(octet_length(fingerprint) = 32)
-            );
-            CREATE TABLE IF NOT EXISTS usage_inspection_events (
-                id uuid PRIMARY KEY,
-                fingerprint bytea NOT NULL CHECK(octet_length(fingerprint) = 32)
-            );
         """)
-        # Each stream has its own progress and failure state even when sharing LLM tables.
+        # Keep the existing native and MCP watermarks. WebSocket operations will have
+        # their own progress and failure state even though they share the LLM tables.
         for status in ("usage_source_status", "usage_bucket_status"):
             if not await connection.fetchval(
                 "SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid=$1::text::regclass "
                 "AND conname=$2)",
                 status,
-                f"{status}_stream_check",
+                f"{status}_source_check",
             ):
                 await connection.execute(
                     f"ALTER TABLE {status} DROP CONSTRAINT IF EXISTS {status}_kind_check, "
-                    f"DROP CONSTRAINT IF EXISTS {status}_source_check, "
-                    f"ADD CONSTRAINT {status}_stream_check "
-                    "CHECK(kind IN ('llm','mcp','websocket','inspection'))"
+                    f"ADD CONSTRAINT {status}_source_check CHECK(kind IN ('llm','mcp','websocket'))"
                 )
         await connection.execute(
             "INSERT INTO usage_meta(version, timezone) VALUES(1, $1) ON CONFLICT DO NOTHING",
@@ -83,30 +72,10 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
         await connection.execute(
             "ALTER TABLE usage_meta ADD COLUMN IF NOT EXISTS mcp_events_activated_at timestamptz"
         )
-        for source in ("websocket", "inspection"):
-            await connection.execute(
-                f"ALTER TABLE usage_meta ADD COLUMN IF NOT EXISTS {source}_activated_at "
-                "timestamptz NOT NULL DEFAULT date_trunc('second', now())"
-            )
         await connection.execute(
             "ALTER TABLE usage_source_status ADD COLUMN IF NOT EXISTS completed_through timestamptz"
         )
         await metadata(connection, timezone)
-        for table in ("usage_hourly_inspection", "usage_daily_inspection"):
-            await connection.execute(f"""
-                CREATE TABLE IF NOT EXISTS {table} (
-                    bucket_start timestamptz NOT NULL,
-                    bucket_end timestamptz NOT NULL CHECK(bucket_end > bucket_start),
-                    group_key text NOT NULL CHECK(length(group_key) = 64),
-                    dimensions jsonb NOT NULL,
-                    outcome text NOT NULL CHECK(outcome IN
-                        ('blocked','validated','interrupted','failed','incomplete')),
-                    events bigint NOT NULL CHECK(events > 0),
-                    PRIMARY KEY(bucket_start, group_key, outcome)
-                );
-                CREATE INDEX IF NOT EXISTS {table}_principal_id_time
-                    ON {table} ((dimensions->>'principal_id'), bucket_start);
-            """)
         for (grain, kind), table in TABLES.items():
             pricing = (
                 ", rate numeric CHECK(rate >= 0), price_revision text, billing_account text"
@@ -167,14 +136,12 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
 
 
 async def metadata(
-    connection: asyncpg.Connection, timezone: ZoneInfo, kind: Source = "llm"
+    connection: asyncpg.Connection, timezone: ZoneInfo, kind: Kind = "llm"
 ) -> datetime:
     """Check schema/calendar identity; calendar changes require a fresh activation."""
     row = await connection.fetchrow("SELECT * FROM usage_meta WHERE singleton")
     if not row or row["version"] != 1 or row["timezone"] != timezone.key:
         raise StoreError
-    if kind in ("websocket", "inspection"):
-        return row[f"{kind}_activated_at"]
     return row["mcp_events_activated_at"] if kind == "mcp" else row["activated_at"]
 
 
@@ -188,71 +155,6 @@ async def pricing_for(
     return Catalogue.model_validate_json(saved) if saved else catalogue.at(start)
 
 
-async def _register_events(
-    connection: asyncpg.Connection,
-    table: Literal["usage_dispatches", "usage_inspection_events"],
-    events: dict[UUID, bytes],
-) -> None:
-    # Each stream binds its UUIDs across overlapping runs and different time buckets.
-    ids, fingerprints = list(events), list(events.values())
-    await connection.execute(
-        f"INSERT INTO {table} SELECT * FROM unnest($1::uuid[], $2::bytea[]) "  # noqa: S608
-        "ON CONFLICT DO NOTHING",
-        ids,
-        fingerprints,
-    )
-    if await connection.fetchval(
-        "SELECT EXISTS(SELECT FROM unnest($1::uuid[], $2::bytea[]) AS batch(id, fingerprint) "  # noqa: S608
-        f"JOIN {table} AS saved USING(id) WHERE saved.fingerprint <> batch.fingerprint)",
-        ids,
-        fingerprints,
-    ):
-        raise SourceError
-
-
-async def replace_inspections(
-    connection: asyncpg.Connection,
-    start: datetime,
-    end: datetime,
-    through: datetime,
-    timezone: ZoneInfo,
-    batch: InspectionBatch,
-) -> None:
-    """Replace inspection counts, their UUID registrations and coverage atomically."""
-    if len(batch.fingerprints) != sum(batch.counts.values()):
-        raise SourceError
-    day = start.astimezone(timezone).date()
-    day_start, day_end = midnight(day, timezone), midnight(day + timedelta(days=1), timezone)
-    async with connection.transaction():
-        if batch.fingerprints:
-            await _register_events(connection, "usage_inspection_events", batch.fingerprints)
-        await connection.execute("DELETE FROM usage_hourly_inspection WHERE bucket_start=$1", start)
-        for (dimensions, outcome), count in batch.counts.items():
-            await connection.execute(
-                "INSERT INTO usage_hourly_inspection "
-                "(bucket_start,bucket_end,group_key,dimensions,outcome,events) "
-                "VALUES ($1,$2,$3,$4,$5,$6)",
-                start,
-                end,
-                dimensions.key,
-                dimensions.storage_json(),
-                outcome,
-                count,
-            )
-        await connection.execute(
-            "DELETE FROM usage_daily_inspection WHERE bucket_start=$1", day_start
-        )
-        await connection.execute(
-            "INSERT INTO usage_daily_inspection "
-            "(bucket_start,bucket_end,group_key,dimensions,outcome,events) "
-            "SELECT $1,$2,group_key,dimensions,outcome,SUM(events) FROM usage_hourly_inspection "
-            "WHERE bucket_start >= $1 AND bucket_start < $2 GROUP BY group_key,dimensions,outcome",
-            day_start,
-            day_end,
-        )
-        await _record_success(connection, "inspection", start, end, through)
-
-
 async def replace(
     connection: asyncpg.Connection,
     source: Source,
@@ -262,16 +164,11 @@ async def replace(
     timezone: ZoneInfo,
     rows: list[UsageRow],
     pricing: Catalogue | None = None,
-    *,
-    dispatches: dict[UUID, bytes] | None = None,
 ) -> None:
     """Replace one source's bucket and daily rollup without touching other sources."""
-    if source == "inspection":
-        raise StoreError
+    from datetime import timedelta
+
     kind: Kind = "mcp" if source == "mcp" else "llm"
-    expected = sum(row.requests for row in rows) if source == "websocket" else 0
-    if len(dispatches or {}) != expected:
-        raise SourceError
     hourly, daily = TABLES["hourly", kind], TABLES["daily", kind]
     partition = ""
     if kind == "llm":
@@ -296,8 +193,6 @@ async def replace(
             sums += f", {aggregate}({name})"
         sums += "".join(f", SUM({name}_samples)" for name in LLM_COUNTERS)
     async with connection.transaction():
-        if dispatches:
-            await _register_events(connection, "usage_dispatches", dispatches)
         await connection.execute(f"DELETE FROM {hourly} WHERE bucket_start=$1{partition}", start)  # noqa: S608
         for row in rows:
             values = [
@@ -329,42 +224,28 @@ async def replace(
             day_start,
             day_end,
         )
-        await _record_success(connection, source, start, end, through, pricing)
-
-
-async def _record_success(
-    connection: asyncpg.Connection,
-    source: Source,
-    start: datetime,
-    end: datetime,
-    through: datetime,
-    pricing: Catalogue | None = None,
-) -> None:
-    """Commit coverage and the monotonic retry watermark with the bucket."""
-    await connection.execute(
-        """
-        INSERT INTO usage_bucket_status
-            (kind,bucket_start,bucket_end,collected_through,pricing)
-        VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(kind,bucket_start) DO UPDATE SET
-            collected_through=excluded.collected_through, refreshed_at=now()
+        await connection.execute(
+            """
+            INSERT INTO usage_bucket_status
+                (kind,bucket_start,bucket_end,collected_through,pricing)
+            VALUES($1,$2,$3,$4,$5)
+            ON CONFLICT(kind,bucket_start) DO UPDATE SET
+                collected_through=excluded.collected_through, refreshed_at=now()
         """,
-        source,
-        start,
-        end,
-        through,
-        pricing.model_dump_json() if pricing else None,
-    )
-    await connection.execute(
-        """
-        INSERT INTO usage_source_status(kind,attempted_at,succeeded_at,completed_through)
-        VALUES($1,now(),now(),$2) ON CONFLICT(kind) DO UPDATE SET
-            attempted_at=now(),succeeded_at=now(),failed=false,
-            completed_through=GREATEST(usage_source_status.completed_through,excluded.completed_through)
+            source,
+            start,
+            end,
+            through,
+            pricing.model_dump_json() if pricing else None,
+        )
+        await connection.execute(
+            """
+            INSERT INTO usage_source_status(kind,attempted_at,succeeded_at)
+            VALUES($1,now(),now()) ON CONFLICT(kind) DO UPDATE SET
+                attempted_at=now(),succeeded_at=now(),failed=false
         """,
-        source,
-        through,
-    )
+            source,
+        )
 
 
 async def failed(connection: asyncpg.Connection, kind: Source) -> None:

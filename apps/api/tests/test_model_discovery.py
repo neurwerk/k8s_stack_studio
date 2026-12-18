@@ -154,11 +154,7 @@ async def test_explicit_discovery_requires_route_capability(selector_discovery, 
     if absent:
         entry["routes"] = entry["routes"][:2]
     else:
-        entry["routes"][2].update(
-            entry_mode="forward_proxy",
-            caller_auth_modes=["proxy_basic"],
-            identity_header="Proxy-Authorization",
-        )
+        entry["routes"][2].update(entry_mode="forward_proxy", identity_header="Proxy-Authorization")
     entry["destinations"] = entry["destinations"][:2]
     path.write_text(json.dumps(catalog))
     headers = {

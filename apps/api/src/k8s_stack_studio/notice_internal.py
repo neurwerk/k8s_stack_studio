@@ -5,7 +5,6 @@ from __future__ import annotations
 import ssl
 
 from aiohttp import web
-from studio_collector.models import is_platform_subject
 
 from k8s_stack_studio.config.settings import Settings
 from k8s_stack_studio.notice_store import NoticeSchemaError, read
@@ -33,7 +32,7 @@ def create_app(settings: Settings) -> web.Application:
             raise web.HTTPBadRequest()
         principal = request.query.get("principal_id", "")
         credential = request.query.get("credential_id")
-        if not is_platform_subject(principal) or any(
+        if any(
             not value
             or len(value) > 128
             or not all(char.isascii() and (char.isalnum() or char in "_.:-") for char in value)

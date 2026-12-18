@@ -61,14 +61,6 @@ def test_configure_auth_requires_explicit_local_bypass() -> None:
 
 
 @pytest.mark.asyncio
-async def test_provider_pseudonym_cannot_be_a_studio_subject() -> None:
-    with pytest.raises(ValueError):
-        await _map_principal(
-            {"sub": "gh:v1:" + "a" * 64, "realm_access": {"roles": ["studio-user"]}}
-        )
-
-
-@pytest.mark.asyncio
 async def test_principal_reads_agentgateway_permissions_from_verified_claims() -> None:
     principal = await _map_principal(
         {

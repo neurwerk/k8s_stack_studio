@@ -15,7 +15,6 @@ from studio_collector import store
 from studio_collector.calendar import date_range, hours, midnight, periods
 from studio_collector.models import (
     Dimensions,
-    Evidence,
     InvalidUsageRangeError,
     Kind,
     SourceError,
@@ -31,10 +30,7 @@ from k8s_stack_studio.models.usage import (
     Coverage,
     DailyUsage,
     DailyUsageResponse,
-    InspectionCounts,
-    InspectionReport,
     ModelUsage,
-    UsageByEvidence,
     UsagePeopleResponse,
     UsagePeriod,
     UsagePersonSources,
@@ -83,41 +79,7 @@ class UsageReader:
     async def coverage(
         self,
         connection: asyncpg.Connection,
-        filters: UsageFilters,
-        start: datetime,
-        end: datetime,
-        *,
-        provisional: bool = False,
-    ) -> Coverage:
-        """Only require dispatch coverage for reports that include the new stream."""
-        if filters.transport == "websocket":
-            return await self._source_coverage(
-                connection, "websocket", start, end, provisional=provisional
-            )
-        result = await self._source_coverage(
-            connection, filters.kind, start, end, provisional=provisional
-        )
-        if filters.kind != "llm" or filters.transport or filters.request_id:
-            return result
-        activation = await store.metadata(connection, self.timezone, "websocket")
-        if end <= activation:
-            return result
-        dispatches = await self._source_coverage(
-            connection, "websocket", max(start, activation), end, provisional=provisional
-        )
-        result.complete = result.complete and dispatches.complete
-        result.stale = result.stale or dispatches.stale
-        result.refreshed_at = (
-            min(result.refreshed_at, dispatches.refreshed_at)
-            if result.refreshed_at and dispatches.refreshed_at
-            else None
-        )
-        return result
-
-    async def _source_coverage(
-        self,
-        connection: asyncpg.Connection,
-        kind: store.Source,
+        kind: Kind,
         start: datetime,
         end: datetime,
         *,
@@ -181,7 +143,7 @@ class UsageReader:
         if not filters.transport:
             return rows
         # Unknown transport narrows the evidence, not the principal or other filters.
-        if filters.transport in ("http", "sse") and unattributed is not None:
+        if filters.transport != "unknown" and unattributed is not None:
             unattributed.update(t for t, r in rows if r.dimensions.transport is None and r.requests)
         return [
             (t, r) for t, r in rows if (r.dimensions.transport or "unknown") == filters.transport
@@ -198,23 +160,6 @@ class UsageReader:
         daily: bool,
     ) -> list[tuple[datetime, UsageRow]]:
         table = store.TABLES["daily" if daily else "hourly", filters.kind]
-        where, values = self._stored_scope(user_id, start, end, filters, include_unknown=True)
-        records = await connection.fetch(
-            f"SELECT * FROM {table} WHERE {where}",  # noqa: S608 -- allowlisted identifiers
-            *values,
-        )
-        return [(row["bucket_start"], store.decode(row)) for row in records]
-
-    @staticmethod
-    def _stored_scope(
-        user_id: str | None,
-        start: datetime,
-        end: datetime,
-        filters: UsageFilters,
-        *,
-        include_unknown: bool = False,
-    ) -> tuple[str, list[object]]:
-        """Apply the same server-selected owner, period and exact filters to both reports."""
         values: list[object] = [start, end]
         conditions = ["bucket_start >= $1", "bucket_start < $2"]
         dimensions = {
@@ -222,12 +167,9 @@ class UsageReader:
         }
         if filters.transport == "unknown":
             conditions.append("dimensions->>'transport' IS NULL")
-        elif include_unknown and filters.transport in ("http", "sse"):
-            # Only native usage needs to flag ambiguous historical transport coverage.
+        elif filters.transport:
             values.append(filters.transport)
             conditions.append("(dimensions->>'transport' IS NULL OR dimensions->>'transport' = $3)")
-        elif filters.transport:
-            dimensions["transport"] = filters.transport
         for name in ("server", "tool"):
             if (value := getattr(filters, name)) is not None:
                 dimensions[name] = value
@@ -238,43 +180,11 @@ class UsageReader:
                 raise UsageUnavailable
             values.append(value)
             conditions.append(f"dimensions->>'{name}' = ${len(values)}")
-        return " AND ".join(conditions), values
-
-    async def _inspections(
-        self,
-        connection: asyncpg.Connection,
-        user_id: str | None,
-        start: datetime,
-        end: datetime,
-        filters: UsageFilters,
-    ) -> InspectionReport | None:
-        """Never widen a native request-ID lookup to unrelated inspection events."""
-        if filters.kind != "llm" or filters.request_id:
-            return None
-        where, values = self._stored_scope(user_id, start, end, filters)
         records = await connection.fetch(
-            f"""SELECT dimensions->>'principal_id' AS user_id,
-                   dimensions->>'identity_source' AS identity_source,
-                   dimensions->>'identity_assurance' AS identity_assurance,
-                   dimensions->>'identity_mode' AS identity_mode,
-                   dimensions->>'credential_kind' AS credential_kind,
-                   dimensions->>'transport' AS transport,
-                   COALESCE(SUM(events) FILTER (WHERE outcome='blocked'),0) AS blocked,
-                   COALESCE(SUM(events) FILTER (WHERE outcome='validated'),0) AS validated,
-                   COALESCE(SUM(events) FILTER (WHERE outcome='interrupted'),0) AS interrupted,
-                   COALESCE(SUM(events) FILTER (WHERE outcome='failed'),0) AS failed,
-                   COALESCE(SUM(events) FILTER (WHERE outcome='incomplete'),0) AS incomplete
-            FROM usage_daily_inspection WHERE {where}
-            GROUP BY user_id, identity_source, identity_assurance, identity_mode,
-                     credential_kind, transport
-            ORDER BY user_id,transport,identity_source,identity_mode,credential_kind
-            """,  # noqa: S608 -- same allowlisted predicates as usage
+            f"SELECT * FROM {table} WHERE {' AND '.join(conditions)}",  # noqa: S608 -- allowlisted identifiers
             *values,
         )
-        return InspectionReport(
-            rows=[InspectionCounts.model_validate(dict(row)) for row in records],
-            coverage=await self._source_coverage(connection, "inspection", start, end),
-        )
+        return [(row["bucket_start"], store.decode(row)) for row in records]
 
     async def _request_rows(
         self,
@@ -332,7 +242,7 @@ class UsageReader:
             days = await self._days(connection, user_id, start, end, filters)
             coverage = await self.coverage(
                 connection,
-                filters,
+                filters.kind,
                 midnight(start, self.timezone),
                 midnight(end + timedelta(days=1), self.timezone),
             )
@@ -376,7 +286,7 @@ class UsageReader:
             until = min(day + timedelta(days=step - 1), end)
             coverage = await self.coverage(
                 connection,
-                filters,
+                filters.kind,
                 midnight(day, self.timezone),
                 midnight(until + timedelta(days=1), self.timezone),
             )
@@ -434,8 +344,6 @@ class UsageReader:
         start: date | None,
         end: date | None,
         filters: UsageQuery,
-        *,
-        include_inspections: bool = True,
     ) -> UsageSourcesResponse:
         """Reuse stable IDs and existing name resolution for all drilldowns."""
         start, end = date_range(start, end, datetime.now(UTC), self.timezone)
@@ -451,13 +359,10 @@ class UsageReader:
                 daily=not bool(filters.request_id),
                 unattributed=unattributed,
             )
-            coverage = await self.coverage(connection, filters, a, b)
+            coverage = await self.coverage(connection, filters.kind, a, b)
             if unattributed:
                 coverage.complete = False
-            result = source_breakdown(rows, filters.kind, coverage, self.timezone.key, start, end)
-            if include_inspections:
-                result.inspection = await self._inspections(connection, user_id, a, b, filters)
-        return result
+        return source_breakdown(rows, filters.kind, coverage, self.timezone.key, start, end)
 
     async def fetch_user_breakdown(
         self,
@@ -466,9 +371,7 @@ class UsageReader:
         filters: UsageQuery,
     ) -> UsagePeopleResponse:
         """Derive the admin picker from the same principal-scoped stored totals."""
-        sources = await self.fetch_source_breakdown(
-            None, start, end, filters, include_inspections=False
-        )
+        sources = await self.fetch_source_breakdown(None, start, end, filters)
         return UsagePeopleResponse(
             timezone=sources.timezone,
             start_date=sources.start_date,
@@ -487,11 +390,10 @@ class UsageReader:
         totals: dict[str, UsagePeriod] = {}
         coverage: dict[str, Coverage] = {}
         async with self.connection() as connection:
-            source = "websocket" if filters.transport == "websocket" else filters.kind
-            activation = await store.metadata(connection, self.timezone, source)
+            activation = await store.metadata(connection, self.timezone, filters.kind)
             for name, (start, end) in periods(now, self.timezone, activation).items():
                 coverage[name] = await self.coverage(
-                    connection, filters, start, end, provisional=end == now
+                    connection, filters.kind, start, end, provisional=end == now
                 )
                 totals[name] = UsagePeriod()
                 # Calendar reports use daily summaries; rolling starts have
@@ -559,7 +461,7 @@ class UsageReader:
                 )
                 calls = sum((r["requests"] for r in records), Decimal(0))
                 gross = sum((r["cost_usd"] for r in records), Decimal(0))
-                coverage = await self._source_coverage(connection, "mcp", start, end)
+                coverage = await self.coverage(connection, "mcp", start, end)
                 price = account.at(start)
                 # New mid-cycle activation can show a partial estimate, but never
                 # claim a full provider bill or repeat the fee per tool/person.
@@ -614,16 +516,13 @@ def source_breakdown(
     start: date,
     end: date,
 ) -> UsageSourcesResponse:
-    """Build independent views without counting any record twice within a view."""
+    """Build independent app/key/origin views without counting any view twice."""
     apps: dict[str | None, UsageSource] = {}
     credentials: dict[tuple[str | None, str | None], UsageSource] = {}
     origins: dict[tuple[str | None, str | None], UsageSource] = {}
     people: dict[str | None, UsagePersonSources] = {}
     person_apps: dict[tuple[str | None, str | None], UsageSource] = {}
     person_keys: dict[tuple[str | None, str | None, str | None], UsageSource] = {}
-    evidence: dict[tuple[str | None, ...], UsageByEvidence] = {}
-    person_evidence: dict[tuple[str | None, ...], UsageByEvidence] = {}
-    evidence_fields = {*Evidence.model_fields, "credential_kind", "transport"}
     for _, row in rows:
         d = row.dimensions
         apps.setdefault(d.app_id, UsageSource(id=d.app_id)).add(row)
@@ -633,16 +532,6 @@ def source_breakdown(
         origins.setdefault(origin, UsageSource(id=origin[0], kind=origin[1])).add(row)
         person = people.setdefault(d.principal_id, UsagePersonSources(user_id=d.principal_id))
         person.total.add(row)
-        fields = d.model_dump(include=evidence_fields)
-        group = tuple(fields.values())
-        if group not in evidence:
-            evidence[group] = UsageByEvidence(**fields)
-        evidence[group].add(row)
-        person_group = (d.principal_id, *group)
-        if person_group not in person_evidence:
-            person_evidence[person_group] = UsageByEvidence(**fields)
-            person.evidence.append(person_evidence[person_group])
-        person_evidence[person_group].add(row)
         app_key = (d.principal_id, d.app_id)
         if app_key not in person_apps:
             person_apps[app_key] = UsageSource(id=d.app_id)
@@ -659,8 +548,6 @@ def source_breakdown(
         *origins.values(),
         *person_apps.values(),
         *person_keys.values(),
-        *evidence.values(),
-        *person_evidence.values(),
         *(p.total for p in people.values()),
     ]:
         value.qualify(kind, coverage)
@@ -672,6 +559,5 @@ def source_breakdown(
         apps=list(apps.values()),
         credentials=list(credentials.values()),
         origins=list(origins.values()),
-        evidence=list(evidence.values()),
         people=list(people.values()),
     )

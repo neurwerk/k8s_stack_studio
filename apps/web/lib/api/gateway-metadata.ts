@@ -3,9 +3,6 @@ export interface GatewayFilters {
   app_id?: string;
   credential_id?: string;
   credential_kind?: string;
-  identity_source?: string;
-  identity_assurance?: string;
-  identity_mode?: string;
   entry_mode?: string;
   transport?: string;
   destination_kind?: string;
@@ -23,9 +20,6 @@ export interface GatewayFilters {
 }
 
 export interface GatewayMetadata {
-  identity_source: "keycloak-jwt" | "neurwerk-api-key" | "github-account" | null;
-  identity_assurance: "authenticated" | "provider-attributed" | null;
-  identity_mode: "linked" | "provider" | null;
   entry_mode: string | null;
   destination_kind: string | null;
   destination_id: string | null;
