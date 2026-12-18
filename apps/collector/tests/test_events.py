@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from studio_collector.events import EventSource, InspectionBatch
+from studio_collector.events import EventSource, InspectionBatch, MissingEventIndexError
 from studio_collector.models import SourceError
 from studio_collector.pricing import Account, Catalogue, Price
 
@@ -175,6 +175,29 @@ async def test_event_boundaries_and_late_recollection_are_whole_calls():
 
 async def test_empty_complete_snapshot_is_empty_usage():
     assert await collect([page([], 0)]) == []
+
+
+async def test_newer_logs_cannot_make_an_expired_day_look_empty():
+    midnight = END.replace(hour=0) + timedelta(days=1)
+    expired = "fluent-bit-2026.11.19"
+
+    def search(request):
+        if request.method == "DELETE":
+            return httpx.Response(200)
+        # A wildcard search still succeeds because the next day is available.
+        if expired in request.url.path and request.url.params.get("ignore_unavailable") == "false":
+            return httpx.Response(
+                404, json={"error": {"type": "index_not_found_exception", "index": expired}}
+            )
+        return httpx.Response(200, json=page([], 0))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(search)) as client:
+        source = EventSource(client, "https://logs", "websocket")
+        for end in (midnight, midnight + timedelta(minutes=30)):
+            with pytest.raises(MissingEventIndexError) as missing:
+                await source.collect(end - timedelta(hours=1), end)
+            assert missing.value.day == START.date()
+        assert await source.collect(midnight, midnight + timedelta(hours=1)) == ([], {})
 
 
 def dispatch(**updates):
