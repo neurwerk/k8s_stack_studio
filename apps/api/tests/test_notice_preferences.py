@@ -151,10 +151,10 @@ async def test_revoked_expired_and_unowned_keys_cannot_be_configured(monkeypatch
     )
 
 
-def test_bridge_naive_sqlite_expiry_is_utc():
+def test_bridge_expiry_requires_an_offset():
     future = (datetime.now(UTC) + timedelta(days=1)).replace(tzinfo=None).isoformat()
     past = (datetime.now(UTC) - timedelta(days=1)).replace(tzinfo=None).isoformat()
-    assert _active_key({"id": "key", "revoked": False, "expires_at": future}, "key")
+    assert not _active_key({"id": "key", "revoked": False, "expires_at": future}, "key")
     assert not _active_key({"id": "key", "revoked": False, "expires_at": past}, "key")
 
 
@@ -219,6 +219,11 @@ async def test_private_route_uses_verified_client_identity_and_lookup(monkeypatc
     assert isinstance(response, web.Response)
     assert isinstance(response.body, (bytes, bytearray))
     assert json.loads(response.body) == dict.fromkeys(notice_store.FIELDS, True)
+    pseudonym = make_mocked_request(
+        "GET", "/internal/v1/notice-preferences?principal_id=gh:v1:" + "a" * 64, transport=transport
+    )
+    with pytest.raises(web.HTTPBadRequest):
+        await route.handler(pseudonym)
     read.assert_awaited_once_with("postgresql://unused", "self", "key")
     transport.get_extra_info.return_value = {"subject": ((("commonName", "wrong"),),)}
     with pytest.raises(web.HTTPForbidden):

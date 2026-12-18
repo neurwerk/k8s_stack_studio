@@ -10,8 +10,13 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import AwareDatetime, BaseModel, Field, StrictStr
+from studio_collector.models import is_platform_subject
 
-from k8s_stack_studio.models.gateway_metadata import GatewayFilters, GatewayMetadata
+from k8s_stack_studio.models.gateway_metadata import (
+    IDENTITY_FIELDS,
+    GatewayFilters,
+    GatewayMetadata,
+)
 from k8s_stack_studio.models.usage import UsageAccounting
 
 ActivityType = Literal["all", "llm", "mcp"]
@@ -176,33 +181,16 @@ def _recorded_content(value: str | None, metadata: dict[str, Any], prefix: str) 
     return json.dumps(fields, ensure_ascii=False) if fields else None
 
 
-def _activity(row: Observation) -> Activity:
+def _activity(row: Observation, *, search: bool) -> Activity | None:
     duration_ms = (
         max(0, round((row.end_time - row.start_time).total_seconds() * 1000))
         if row.end_time is not None
         else None
     )
-    metadata = {
-        name: _safe_metadata(value, name)
-        for name, value in row.metadata.items()
-        if name in _VISIBLE_METADATA
-        and isinstance(value, (str, bool, int, float))
-        and (not isinstance(value, str) or len(value) <= 255)
-    }
-    content_metadata = {
-        name: _safe_metadata(value, name)
-        for name, value in row.metadata.items()
-        if name.startswith("attributes.langfuse.observation.input.")
-        or name.startswith("attributes.langfuse.observation.output.")
-    }
-    recorded_session = row.session_id or row.metadata.get("attributes.langfuse.session.id")
-    session_id = (
-        recorded_session if isinstance(recorded_session, str) and recorded_session else None
-    )
     tokens = row.total_usage
     if tokens is None and (row.input_usage is not None or row.output_usage is not None):
         tokens = (row.input_usage or 0) + (row.output_usage or 0)
-    gateway = GatewayMetadata.from_metadata(row.metadata)
+    gateway = GatewayMetadata.from_metadata(row.metadata, row.user_id)
     accounting = UsageAccounting()
     accounting.tokens.add(
         tokens or 0,
@@ -215,6 +203,46 @@ def _activity(row: Observation) -> Activity:
     )
     accounting.cost_usd.add(
         row.total_cost or 0.0, 1, known=gateway.cost_known is True and row.total_cost is not None
+    )
+    # Only genuinely unmarked history can lack evidence. A partial or malformed marker,
+    # including a credential without its identity, must not fall through as historical.
+    marked = any(
+        f"neurwerk.{name}" in row.metadata or f"attributes.neurwerk.{name}" in row.metadata
+        for name in IDENTITY_FIELDS
+    )
+    if not is_platform_subject(row.user_id) or (
+        marked and gateway.identity_assurance != "authenticated"
+    ):
+        if search:
+            return None  # Even a match would reveal something about the withheld content.
+        summary = {
+            "id": row.id,
+            "userId": row.user_id,
+            "startTime": row.start_time,
+            "durationMs": duration_ms,
+            "tokens": tokens,
+            "costUsd": row.total_cost,
+            "accounting": accounting,
+            "gateway": GatewayMetadata(
+                identity_source=gateway.identity_source,
+                identity_assurance=gateway.identity_assurance,
+                identity_mode=gateway.identity_mode,
+            ),
+        }
+        if row.type == "GENERATION":
+            return Exchange.model_validate(summary)
+        return ToolCall.model_validate({**summary, "tool": "MCP tool"})
+
+    metadata = {
+        name: _safe_metadata(value, name)
+        for name, value in row.metadata.items()
+        if name in _VISIBLE_METADATA
+        and isinstance(value, (str, bool, int, float))
+        and (not isinstance(value, str) or len(value) <= 256)
+    }
+    recorded_session = row.session_id or row.metadata.get("attributes.langfuse.session.id")
+    session_id = (
+        recorded_session if isinstance(recorded_session, str) and recorded_session else None
     )
     if row.type == "GENERATION":
         recorded = row.model_dump(by_alias=True)
@@ -231,6 +259,12 @@ def _activity(row: Observation) -> Activity:
         if isinstance(response_model, str) and response_model:
             recorded["model"] = response_model
         return Exchange.model_validate(recorded)
+    content_metadata = {
+        name: _safe_metadata(value, name)
+        for name, value in row.metadata.items()
+        if name.startswith("attributes.langfuse.observation.input.")
+        or name.startswith("attributes.langfuse.observation.output.")
+    }
     tool = metadata.get("mcp.tool") or metadata.get("attributes.gen_ai.tool.name") or row.name
     server = metadata.get("mcp.server") or metadata.get("attributes.mcp.target")
     error = row.metadata.get("attributes.langfuse.observation.output.isError")
@@ -442,9 +476,10 @@ class LangfuseClient:
             rows = list({row.id: row for row in rows}.values())
         return ActivityPage(
             items=[
-                _activity(row)
-                for row in sorted(rows, key=lambda item: item.start_time, reverse=True)[:10]
-            ],
+                item
+                for row in sorted(rows, key=lambda item: item.start_time, reverse=True)
+                if (item := _activity(row, search=bool(query))) is not None
+            ][:10],
             cursor=next_cursor,
             start=start,
             end=end,

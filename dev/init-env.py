@@ -20,6 +20,8 @@ env_file = secrets_dir / "credentials.env"
 if not env_file.exists():
     credentials = (
         "KEYCLOAK_DB_PASSWORD",
+        "STUDIO_DB_PASSWORD",
+        "BRIDGE_DB_PASSWORD",
         "KEYCLOAK_ADMIN_PASSWORD",
         "DEV_USER_PASSWORD",
         "BRIDGE_CLIENT_SECRET",

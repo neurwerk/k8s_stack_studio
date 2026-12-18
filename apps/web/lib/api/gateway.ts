@@ -7,7 +7,7 @@ export interface GatewayEndpoint {
   id: string;
   url: string;
   entry_mode: "api" | "forward_proxy";
-  caller_auth_modes: ("oidc_bearer" | "neurwerk_bearer" | "proxy_basic")[];
+  caller_auth_modes: ("oidc_bearer" | "neurwerk_bearer" | "proxy_basic" | "github_bearer")[];
   identity_header: "Authorization" | "Authorization-Neurwerk" | "Proxy-Authorization";
   provider_credential_source: CredentialSource;
   projection_destination_ids?: string[];

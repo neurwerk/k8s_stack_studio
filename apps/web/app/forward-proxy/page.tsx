@@ -16,19 +16,21 @@ type Application = "firefox" | "opencode" | "cline";
 
 function forwardProxyOrigins(view: GatewayView | null) {
   const https = new Set<string>();
-  let copilot: string | null = null;
+  let copilot: { origin: string; method: "proxy_basic" | "github_bearer" } | null = null;
   if (!view) return { https: [], copilot };
   const groups = [
     "self-hosted-api-providers", "external-api-providers", "external-subscription-providers", "mcp-servers",
   ] as const;
   for (const group of groups) {
     for (const route of view.catalog[group].flatMap((entry) => entry.routes)) {
-      if (route.entry_mode !== "forward_proxy" || !URL.canParse(route.url)) continue;
+      if (route.entry_mode !== "forward_proxy" || route.caller_auth_modes.length !== 1 || !URL.canParse(route.url)) continue;
+      const [method] = route.caller_auth_modes;
       const url = new URL(route.url);
       if (url.username || url.password) continue;
       if (route.id === "copilot-forward-proxy") {
-        if (group === "external-subscription-providers" && url.protocol === "http:" && url.port === "3128") copilot = url.origin;
-      } else if (url.protocol === "https:") {
+        if (group === "external-subscription-providers" && url.protocol === "http:" && url.port === "3128" &&
+            (method === "proxy_basic" || method === "github_bearer")) copilot = { origin: url.origin, method };
+      } else if (method === "proxy_basic" && url.protocol === "https:") {
         https.add(url.origin);
       }
     }
@@ -114,7 +116,7 @@ export default function ForwardProxyPage() {
   const linuxInstall = `openssl x509 -inform DER -in ${unixPath} -out "$HOME/Downloads/${linuxFile}"\n${linuxDistribution === "debian"
     ? `sudo install -m 0644 "$HOME/Downloads/${linuxFile}" /usr/local/share/ca-certificates/${linuxFile}\nsudo update-ca-certificates`
     : `sudo install -m 0644 "$HOME/Downloads/${linuxFile}" /etc/pki/ca-trust/source/anchors/${linuxFile}\nsudo update-ca-trust extract`}`;
-  const { https: proxyOrigins, copilot: copilotOrigin } = forwardProxyOrigins(gateway);
+  const { https: proxyOrigins, copilot } = forwardProxyOrigins(gateway);
   const proxyOrigin = selectedProxy && proxyOrigins.includes(selectedProxy) ? selectedProxy : proxyOrigins[0];
 
   const rich = {
@@ -206,10 +208,10 @@ export default function ForwardProxyPage() {
       </section>
       <section className="card space-y-4 border border-border bg-card p-4 sm:p-6" aria-labelledby="applications-heading">
         <h2 id="applications-heading" className="text-lg font-semibold">{t("apps")}</h2>
-        {copilotOrigin && <section className="space-y-2 rounded-lg border border-border p-4" aria-labelledby="copilot-heading">
+        {copilot && <section className="space-y-2 rounded-lg border border-border p-4" aria-labelledby="copilot-heading">
           <h3 id="copilot-heading" className="font-semibold">GitHub Copilot</h3>
-          <p className="break-all text-sm">{t.rich("privateProxy", { ...rich, address: copilotOrigin })}</p>
-          <p className="text-sm leading-relaxed">{t.rich("copilot", rich)}</p>
+          <p className="break-all text-sm">{t.rich("privateProxy", { ...rich, address: copilot.origin })}</p>
+          <p className="text-sm leading-relaxed">{copilot.method === "github_bearer" ? t("copilotGithub") : t.rich("copilot", rich)}</p>
         </section>}
         <div className="space-y-3">
           {([

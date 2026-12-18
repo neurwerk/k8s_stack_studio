@@ -297,6 +297,122 @@ async def test_historical_credential_metadata_remains_readable(activity_api, sou
     assert calls == []
 
 
+async def test_linked_activity_cannot_claim_platform_authentication_or_a_key(activity_api):
+    client, _, state = activity_api
+    linked = {
+        "neurwerk.identity_source": "github-account",
+        "neurwerk.identity_mode": "linked",
+        "neurwerk.identity_assurance": "provider-attributed",
+    }
+    data = [
+        {**observation("linked"), "metadata": linked},
+        {
+            **observation("raised"),
+            "metadata": {**linked, "neurwerk.identity_assurance": "authenticated"},
+        },
+        {**observation("key"), "metadata": {**linked, "neurwerk.credential_id": "unexpected"}},
+    ]
+    state["result"] = httpx.Response(200, json={"data": data})
+    result = await client.post("/api/me/llm-activity", json={})
+    assert result.status_code == 200
+    assert "a full request" not in result.text and "a full response" not in result.text
+    by_id = {item["id"]: item["gateway"] for item in result.json()["items"]}
+    assert by_id["linked"]["identity_assurance"] == "provider-attributed"
+    for invalid in ("raised", "key"):
+        assert by_id[invalid]["identity_assurance"] is None
+        assert by_id[invalid]["credential_id"] is None
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {
+            "neurwerk.identity_source": "github-account",
+            "neurwerk.identity_mode": "linked",
+            "neurwerk.identity_assurance": "provider-attributed",
+        },
+        {"neurwerk.identity_assurance": "authenticated"},
+        {"neurwerk.identity_mode": "linked"},
+        {"neurwerk.credential_kind": "personal"},
+        {"neurwerk.credential_id": "unverified-key", "neurwerk.credential_kind": "managed"},
+        {
+            "neurwerk.identity_source": "neurwerk-api-key",
+            "neurwerk.identity_assurance": "authenticated",
+            "neurwerk.credential_id": "unverified-key",
+        },
+        {
+            "neurwerk.identity_source": "keycloak-jwt",
+            "neurwerk.identity_assurance": "authenticated",
+            "neurwerk.credential_kind": "malformed",
+        },
+        {
+            "neurwerk.identity_source": "keycloak-jwt",
+            "neurwerk.identity_assurance": "authenticated",
+            "attributes.neurwerk.identity_source": "github-account",
+        },
+    ],
+)
+async def test_attribution_cannot_expose_content_or_search_matches(activity_api, evidence):
+    client, _, state = activity_api
+    row = observation("summary")
+    row.update(
+        name="private-name",
+        model="private-model",
+        sessionId="private-session",
+        level="private-level",
+        statusMessage="private-status",
+        totalUsage=12,
+        metadata={
+            **evidence,
+            "neurwerk.token_usage_known": True,
+            "neurwerk.requested_model": "private-model",
+            "attributes.gen_ai.response.model": "private-response",
+            "attributes.langfuse.observation.input.query": "private-query",
+            "attributes.langfuse.observation.output.content": "private-content",
+            "mcp.tool": "private-tool",
+            "mcp.server": "private-server",
+        },
+    )
+    tool = {**row, "id": "tool", "type": "TOOL"}
+    flattened = {**tool, "id": "flattened", "input": None, "output": None}
+    state["result"] = httpx.Response(200, json={"data": [row, tool, flattened]})
+    result = await client.post("/api/me/llm-activity", json={})
+    assert result.status_code == 200
+    assert "private-" not in result.text and "unverified-key" not in result.text
+    generation, direct, fallback = result.json()["items"]
+    assert generation["input"] is None and generation["output"] is None
+    for item in (direct, fallback):
+        assert item["parameters"] is None and item["result"] is None
+    for item in (generation, direct, fallback):
+        assert item["metadata"] == {}
+        assert item["accounting"]["tokens"]["complete_total"] == 12
+        assert item["gateway"]["identity_assurance"] != "authenticated"
+    state["result"] = httpx.Response(200, json={"data": [row]})
+    search = await client.post("/api/me/llm-activity", json={"type": "llm", "q": "full request"})
+    assert search.status_code == 200 and search.json()["items"] == []
+
+
+async def test_consistent_authenticated_activity_keeps_owner_content(activity_api):
+    client, _, state = activity_api
+    jwt = {
+        "neurwerk.identity_source": "keycloak-jwt",
+        "neurwerk.identity_assurance": "authenticated",
+    }
+    key = {
+        "neurwerk.identity_source": "neurwerk-api-key",
+        "neurwerk.identity_assurance": "authenticated",
+        "neurwerk.credential_id": "x" * 256,
+        "neurwerk.credential_kind": "personal",
+    }
+    rows = [{**observation("jwt"), "metadata": jwt}, {**observation("key"), "metadata": key}]
+    state["result"] = httpx.Response(200, json={"data": rows})
+    result = await client.post("/api/me/llm-activity", json={})
+    assert result.status_code == 200
+    items = result.json()["items"]
+    assert [item["input"] for item in items] == [row["input"] for row in rows]
+    assert items[1]["gateway"]["credential_id"] == "x" * 256
+
+
 @pytest.mark.parametrize(
     "inspection,source,target",
     [
@@ -385,7 +501,7 @@ async def test_classified_activity_stays_self_only_and_allowlisted(
     for extra in (
         {"user_id": "other"},
         {"metadata": {"userId": "other"}},
-        {"provider_id": "x" * 256},
+        {"provider_id": "x" * 257},
         {"type": "application"},
     ):
         assert (await client.post("/api/me/llm-activity", json=extra)).status_code == 422

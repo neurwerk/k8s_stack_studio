@@ -92,9 +92,7 @@ def _active_key(key: object, key_id: str) -> bool:
         return False
     try:
         date = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
-        if date.tzinfo is None:
-            date = date.replace(tzinfo=UTC)  # SQLite bridge timestamps are UTC without an offset.
-        return date > datetime.now(UTC)
+        return date.tzinfo is not None and date > datetime.now(UTC)
     except ValueError:
         return False
 

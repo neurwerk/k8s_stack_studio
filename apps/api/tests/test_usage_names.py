@@ -235,6 +235,31 @@ async def test_non_admin_enrichment_never_requests_foreign_managed_or_unknown_ow
     assert all(row.name is None for person in result.people for row in person.credentials)
 
 
+async def test_bridge_limit_skips_only_oversized_references_without_truncating(name_request):
+    result = sources(2)
+    owner = result.people[0]
+    owner.user_id = "u" * 255
+    owner.credentials[0].id = "k" * 255
+    owner.credentials[1].id = "k" * 256
+    other = owner.model_copy(deep=True)
+    other.user_id = "u" * 256
+    result.people.append(other)
+    before = usage_snapshot(result)
+
+    def upstream(request):
+        keys = json.loads(request.content)["keys"]
+        assert keys == [{"id": "k" * 255, "user_id": "u" * 255, "kind": "personal"}]
+        return httpx.Response(200, json=[{**keys[0], "name": "visible"}])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        await usage_names.resolve_usage_key_names(result, name_request(client, admin=True))
+    assert usage_snapshot(result) == before
+    assert result.key_name_enrichment.eligible_keys == 1
+    assert owner.credentials[0].name == "visible"
+    assert owner.credentials[1].name_status == "not_looked_up"
+    assert all(key.name_status == "not_looked_up" for key in other.credentials)
+
+
 async def test_admin_enrichment_includes_recorded_service_owner_but_not_unknown_owner(name_request):
     result = sources()
     result.people.extend(
@@ -244,6 +269,9 @@ async def test_admin_enrichment_includes_recorded_service_owner_but_not_unknown_
             ),
             UsagePersonSources(
                 user_id=None, credentials=[UsageSource(id="unowned", kind="personal")]
+            ),
+            UsagePersonSources(
+                user_id="gh:v1:" + "a" * 64, credentials=[UsageSource(id="key", kind="personal")]
             ),
         ]
     )
@@ -262,3 +290,4 @@ async def test_admin_enrichment_includes_recorded_service_owner_but_not_unknown_
     assert result.people[1].credentials[0].name == "saved-name"
     assert result.people[2].credentials[0].name is None
     assert result.people[2].credentials[0].name_status == "not_looked_up"
+    assert result.people[3].credentials[0].name_status == "not_looked_up"
