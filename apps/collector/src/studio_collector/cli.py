@@ -17,8 +17,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from studio_collector import store
 from studio_collector.calendar import hours
-from studio_collector.events import EventSource, InspectionBatch, MissingEventIndexError
-from studio_collector.models import SourceError, StoreError
+from studio_collector.mcp_events import McpEventSource
+from studio_collector.models import Kind, SourceError, StoreError
 from studio_collector.pricing import Catalogue
 from studio_collector.sources import LlmSource
 
@@ -85,11 +85,9 @@ async def collect(settings: Settings, *, initialize_only: bool = False) -> bool:
                 auth=(settings.opensearch_user, settings.opensearch_password.get_secret_value()),
             ) as search,
         ):
-            sources: dict[store.Source, LlmSource | EventSource] = {
+            sources: dict[Kind, LlmSource | McpEventSource] = {
                 "llm": LlmSource(client, settings.agentgateway_url),
-                "mcp": EventSource(search, settings.opensearch_url, "mcp"),
-                "websocket": EventSource(search, settings.opensearch_url, "websocket"),
-                "inspection": EventSource(search, settings.opensearch_url, "inspection"),
+                "mcp": McpEventSource(search, settings.opensearch_url),
             }
             success = True
             for kind, source in sources.items():
@@ -104,20 +102,11 @@ async def collect(settings: Settings, *, initialize_only: bool = False) -> bool:
                     activation,
                     min(previous or activation, now - timedelta(hours=settings.overlap_hours)),
                 )
+                source_failed = False
                 for bucket_start, bucket_end in hours(start, now, timezone):
                     until = min(bucket_end, now)
                     try:
-                        since = max(bucket_start, activation)
-                        if isinstance(source, EventSource):
-                            batch = await source.collect(since, until)
-                            if isinstance(batch, InspectionBatch):
-                                await store.replace_inspections(
-                                    connection, bucket_start, bucket_end, until, timezone, batch
-                                )
-                                continue
-                            rows, dispatches = batch
-                        else:
-                            rows, dispatches = await source.collect(since, until), {}
+                        rows = await source.collect(max(bucket_start, activation), until)
                         pricing = None
                         if kind == "mcp":
                             pricing = await store.pricing_for(connection, bucket_start, catalogue)
@@ -131,17 +120,20 @@ async def collect(settings: Settings, *, initialize_only: bool = False) -> bool:
                             timezone,
                             rows,
                             pricing,
-                            dispatches=dispatches,
                         )
-                    except (SourceError, asyncpg.PostgresError, OSError, TimeoutError) as error:
+                        await connection.execute(
+                            "UPDATE usage_source_status SET completed_through="
+                            "GREATEST(completed_through,$2) WHERE kind=$1",
+                            kind,
+                            until,
+                        )
+                    except (SourceError, asyncpg.PostgresError, OSError, TimeoutError):
                         logger.warning("%s bucket unavailable: %s", kind, bucket_start.isoformat())
-                        # Preserve counts and leave gaps in coverage for missing past days.
-                        # Keep collecting newer hours, but retry all other failures in order.
-                        if isinstance(error, MissingEventIndexError) and error.day < now.date():
-                            continue
-                        await store.failed(connection, kind)
-                        success = False
-                        break
+                        source_failed = True
+                        break  # Keep the watermark before the first missing bucket.
+                if source_failed:
+                    await store.failed(connection, kind)
+                    success = False
             return success
     finally:
         await connection.close()

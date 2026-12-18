@@ -12,20 +12,13 @@ import { AccountingValue } from "@/components/accounting-value";
 import { GatewayClassificationFilters } from "@/components/gateway-filters";
 import type { GatewayFilters } from "@/lib/api/gateway-metadata";
 import { fetchAllDailyUsage, fetchUsagePeople, fetchUsageSources, fetchUserDailyUsage } from "@/lib/api/usage";
-import type { InspectionCounts, InspectionReport, UsageByEvidence, UsageDateRange, UsageKind, UsagePeople, UsagePeriod, UsageSources, UsageSource, UsagePersonSources, UserDailyUsage } from "@/lib/api/usage";
+import type { UsageDateRange, UsageKind, UsagePeople, UsagePeriod, UsageSources, UsageSource, UsagePersonSources, UserDailyUsage } from "@/lib/api/usage";
 import { useCurrentUserId, useHasRole, useIsKeycloakAdmin } from "@/lib/auth/roles";
 import { modelColors, modelTrend, presetRange, rankModels, usageBarWidth, usageSummary, validRange } from "@/lib/usage-dashboard";
 import type { PersonMetric, UsagePreset } from "@/lib/usage-dashboard";
 
 const panel = "card min-w-0 border border-border bg-card p-4 sm:p-6";
 const control = "select select-bordered min-w-0 bg-base-100 text-sm";
-
-type RecordedIdentity = Pick<UsageByEvidence, "identity_source" | "identity_assurance" | "identity_mode" | "credential_kind">;
-const inspectionOutcomes = ["blocked", "validated", "failed", "incomplete", "interrupted"] as const;
-
-function providerOnly(row: RecordedIdentity) {
-  return row.identity_source === "github-account" && row.identity_assurance === "provider-attributed" && row.identity_mode === "provider";
-}
 
 interface UsageResult {
   key: string;
@@ -147,7 +140,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
     const ids = [...new Set([
       ...visiblePeople.map((item) => item.user_id).filter((id): id is string => id !== null),
       ...(selected !== "all" ? [selected] : []),
-    ])].filter((id) => !id.startsWith("gh:") && !resolvedProfiles.current.has(id));
+    ])].filter((id) => !resolvedProfiles.current.has(id));
     const resolve = async () => {
       for (let index = 0; index < ids.length; index += 4) {
         const found: Record<string, string> = {};
@@ -182,25 +175,11 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
     summary?.models.findLastIndex((_, index) => Number(day[`model${String(index)}`]) > 0) ?? -1);
   const rankedModels = rankModels(summary?.models ?? [], modelMetric);
   const maxModelMetric = rankedModels[0]?.[modelMetric] ?? 0;
-  const selectedPerson = ranked.find((person) => person.user_id === selected);
-  const label = (id: string, person?: UsagePersonSources) => {
-    if (person?.evidence.some(providerOnly)) return t("pseudonym", { id });
-    if (id.startsWith("gh:")) return `${t("notRecorded")} · ${id}`;
-    return (canReadNames ? names[id] : undefined) ?? (id === userId ? t("you") : t("noIdentity"));
-  };
+  const label = (id: string) => (canReadNames ? names[id] : undefined) ?? (id === userId ? t("you") : t("noIdentity"));
   const activeIds = new Set(people.map((person) => person.user_id));
-  const inspectionOnly = new Map((shown?.sources.inspection?.rows ?? [])
-    .filter((row) => row.user_id !== userId && !activeIds.has(row.user_id))
-    .map((row) => [row.user_id, row]));
-  const selectedInspection = inspectionOnly.get(selected);
-  function inspectionOwner(row: InspectionCounts) {
-    return providerOnly(row) ? t("pseudonym", { id: row.user_id }) : `${label(row.user_id)} · ${row.user_id}`;
-  }
   const category = (person: UsagePersonSources) => {
     if (person.user_id === null) return t("noOwner");
-    if (person.evidence.some(providerOnly)) return t("pseudonyms");
-    if ((canReadNames && identities[person.user_id] === "service") ||
-        person.evidence.some((row) => row.identity_source === "neurwerk-api-key" && row.identity_assurance === "authenticated" && row.credential_kind === "managed")) return t("services");
+    if ((canReadNames && identities[person.user_id] === "service") || person.credentials.some((key) => key.kind === "managed")) return t("services");
     if (canReadNames && identities[person.user_id] === "human") return t("people");
     return t("unresolved");
   };
@@ -225,89 +204,6 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
       <td className="px-3 text-right tabular-nums"><AccountingValue metric={row.accounting?.cost_usd} reported={row.cost_usd} currency /></td>
       {llm && <td className="px-3 text-right tabular-nums"><AccountingValue metric={row.accounting?.usage_cost_usd} reported={row.usage_cost_usd ?? 0} currency /></td>}
     </>;
-  }
-
-  function credentialLabel(kind: string) {
-    return kind === "managed" || kind === "personal" ? billing(kind) : kind;
-  }
-
-  function identityLabel(row: RecordedIdentity) {
-    if (providerOnly(row)) return billing("providerOnly");
-    if (row.identity_source === "github-account" && row.identity_assurance === "provider-attributed" && row.identity_mode === "linked") return billing("linked");
-    if (row.identity_assurance !== "authenticated") return t("notRecorded");
-    if (row.identity_source === "keycloak-jwt") return "Keycloak JWT";
-    if (row.identity_source === "neurwerk-api-key" && row.credential_kind === "managed") return t("managedService");
-    if (row.identity_source === "neurwerk-api-key" && row.credential_kind === "personal") return billing("personal");
-    return t("notRecorded");
-  }
-
-  function inspectionTable({ rows, coverage }: InspectionReport) {
-    const onlyWebSocket = rows.every((row) => row.transport === "websocket");
-    const headers = {
-      blocked: t("inspectionBlocked"), validated: t("inspectionValidated"),
-      failed: t("inspectionFailed"), incomplete: t("inspectionIncomplete"), interrupted: t("inspectionInterrupted"),
-    };
-    return <>
-      <p className="mt-2 text-sm text-muted-foreground">{t("inspectionHelp")}</p>
-      <p className="mt-2 text-sm" role="status">
-        {coverage.complete ? t("inspectionComplete") : t("inspectionPartial")}
-        {coverage.provisional && ` · ${t("inspectionProvisional")}`}
-        {coverage.stale && t("stale")}
-      </p>
-      {!rows.length ? <p className="mt-3 text-sm text-muted-foreground">{t("inspectionEmpty")}</p> :
-        <div className="mt-3 max-h-96 overflow-auto"><table className="table w-full text-left text-sm">
-          <thead className="sticky top-0 bg-card"><tr>
-            {selected === "all" && <th>{t("person")}</th>}
-            <th>{billing("identitySource")}</th><th>{billing("assurance")}</th><th>{t("transport")}</th>
-            {inspectionOutcomes.map((key) => <th key={key} className="text-right">{headers[key]}</th>)}
-          </tr></thead>
-          <tbody>{rows.map((row) => <tr key={JSON.stringify([row.user_id, row.identity_source, row.identity_mode, row.credential_kind, row.transport])}>
-            {selected === "all" && <td className="max-w-xs break-all">{inspectionOwner(row)}</td>}
-            <td>{identityLabel(row)}</td>
-            <td>{row.identity_assurance === "authenticated" ? billing("authenticated") : billing("attributed")}</td>
-            <td>{row.transport === "websocket" ? "WebSocket" : row.transport.toUpperCase()}</td>
-            {inspectionOutcomes.map((key) => <td key={key} className="text-right tabular-nums">
-              {row.transport === "websocket" && key !== "blocked" ? "—" : count(row[key])}
-            </td>)}
-          </tr>)}</tbody>
-          {rows.length > 1 && <tfoot className="sticky bottom-0 bg-card"><tr>
-            <th colSpan={selected === "all" ? 4 : 3}>{t("inspectionTotal")}</th>
-            {inspectionOutcomes.map((key) => <td key={key} className="text-right tabular-nums">
-              {onlyWebSocket && key !== "blocked" ? "—" : count(rows.reduce((sum, row) => sum + row[key], 0))}
-            </td>)}
-          </tr></tfoot>}
-        </table></div>}
-    </>;
-  }
-
-  function evidenceTable(rows: UsageByEvidence[]) {
-    const hasDispatch = rows.some((row) => row.transport === "websocket");
-    return <div className="overflow-x-auto"><table className="table w-full text-left text-sm">
-      <thead><tr>
-        <th>{billing("identitySource")}</th><th>{billing("assurance")}</th><th>{t("transport")}</th>
-        {hasDispatch && <th>{t("dispatch")}</th>}
-        <th className="text-right">{t("tokens")}</th>{moneyHeaders}<th className="text-right">{callsLabel}</th>
-      </tr></thead>
-      <tbody>{rows.map((row) => <tr key={JSON.stringify([row.identity_source, row.identity_assurance, row.identity_mode, row.credential_kind, row.transport, row.provider_outcome, row.validation, row.delivery, row.usage_evidence])}>
-        <td>{identityLabel(row)}
-          {!row.identity_source && row.credential_kind && <small className="block text-muted-foreground">
-            {billing("platform")}: {credentialLabel(row.credential_kind)}
-          </small>}
-        </td>
-        <td>{row.identity_assurance === "authenticated" ? billing("authenticated")
-          : row.identity_assurance === "provider-attributed" ? billing("attributed") : t("notRecorded")}</td>
-        <td>{row.transport === "websocket" ? "WebSocket" : row.transport?.toUpperCase() ?? t("notRecorded")}</td>
-        {hasDispatch && <td className="text-xs">{row.transport === "websocket" ? <>
-          <div>{t("providerOutcome")}: {t(row.provider_outcome ?? "unknown")}</div>
-          <div>{t("validation")}: {t(row.validation ?? "unknown")}</div>
-          <div>{t("delivery")}: {t(row.delivery === "partial" ? "partialDelivery" : row.delivery ?? "unknown")}</div>
-          <div>{t("usageEvidence")}: {t(row.usage_evidence ?? "unknown")}</div>
-        </> : "—"}</td>}
-        <td className="text-right tabular-nums"><AccountingValue metric={row.accounting?.tokens} reported={row.total_tokens} /></td>
-        {moneyCells(row)}
-        <td className="text-right tabular-nums">{count(row.requests)}</td>
-      </tr>)}</tbody>
-    </table></div>;
   }
 
   return (
@@ -346,15 +242,12 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
             <select className={control} value={selected} onChange={(event) => { setSelected(event.target.value); }}>
               <option value="all">{t("all")}</option>
               <option value={userId}>{t("mine")}</option>
-              {selected !== "all" && selected !== userId && !activeIds.has(selected) && !inspectionOnly.has(selected) && (
-                <option value={selected}>{label(selected, selectedPerson)}</option>
+              {selected !== "all" && selected !== userId && !activeIds.has(selected) && (
+                <option value={selected}>{label(selected)}</option>
               )}
-              {[t("people"), t("services"), t("pseudonyms"), t("unresolved")].map((group) => <optgroup key={group} label={group}>
-                {(selected === "all" ? ranked : directory).filter((person) => person.user_id !== null && person.user_id !== userId && activeIds.has(person.user_id) && category(person) === group).map((person) => person.user_id !== null && <option key={person.user_id} value={person.user_id}>{label(person.user_id, person)}{!person.user_id.startsWith("gh:") && ` · ${person.user_id}`}</option>)}
+              {[t("people"), t("services"), t("unresolved")].map((group) => <optgroup key={group} label={group}>
+                {(selected === "all" ? ranked : directory).filter((person) => person.user_id !== null && person.user_id !== userId && activeIds.has(person.user_id) && category(person) === group).map((person) => person.user_id !== null && <option key={person.user_id} value={person.user_id}>{label(person.user_id)} · {person.user_id}</option>)}
               </optgroup>)}
-              {inspectionOnly.size > 0 && <optgroup label={t("inspectionOnly")}>
-                {[...inspectionOnly.values()].map((row) => <option key={row.user_id} value={row.user_id}>{inspectionOwner(row)}</option>)}
-              </optgroup>}
             </select>
           </label>
         )}
@@ -407,14 +300,10 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
           {llm && <label className="mt-3 flex max-w-xs flex-col gap-1 text-xs text-muted-foreground">
             {t("transport")}
             <select className={control} value={filters.transport ?? ""}
-              onChange={(event) => {
-                const transport = event.target.value;
-                setFilters({ ...filters, transport, ...(transport === "websocket" && { request_id: "" }) });
-              }}>
+              onChange={(event) => { setFilters({ ...filters, transport: event.target.value }); }}>
               <option value="">{billing("all")}</option>
               <option value="http">HTTP</option>
               <option value="sse">SSE</option>
-              <option value="websocket">WebSocket</option>
               <option value="unknown">{t("stateUnknown")}</option>
             </select>
           </label>}
@@ -448,18 +337,9 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
               </div>
             ))}
           </section>
-          {llm && shown.sources.evidence.length > 0 && <section className={panel} aria-label={t("evidence")}>
-            <h2 className="mb-3 text-xl font-semibold">{t("evidence")}</h2>
-            {evidenceTable(shown.sources.evidence)}
-          </section>}
-          {llm && <section className={panel} aria-label={t("inspections")}>
-            <h2 className="text-xl font-semibold">{t("inspections")}</h2>
-            {shown.sources.inspection ? inspectionTable(shown.sources.inspection)
-              : <p className="mt-2 text-sm text-muted-foreground">{t("inspectionRequestId")}</p>}
-          </section>}
           <section className={panel} aria-label={t("perPerson")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="break-all text-xl font-semibold">{selected === "all" ? t("perPerson") : t("usageFor", { name: selectedInspection ? inspectionOwner(selectedInspection) : label(selected, selectedPerson) })}</h2>
+              <h2 className="text-xl font-semibold">{selected === "all" ? t("perPerson") : t("usageFor", { name: label(selected) })}</h2>
               <label className="text-xs text-muted-foreground">{t("rankBy")} {" "}<select className={control} value={metric} onChange={(event) => { setMetric(event.target.value as PersonMetric); }}>
                 {metricOptions}
               </select></label>
@@ -481,9 +361,8 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                   <td className="max-w-xs py-3 pr-4 font-medium"><button type="button" aria-expanded={expanded}
                     className="w-full text-left hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
                     onClick={() => { setExpandedPerson(expanded ? null : id); }}>
-                    <span className="break-all">{person.user_id === null ? t("noOwner") : label(person.user_id, person)}</span>
+                    <span className="break-all">{person.user_id === null ? t("noOwner") : label(person.user_id)}</span>
                     <span className="ml-2 text-xs text-muted-foreground" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
-                    {llm && <span className="mt-1 block text-xs text-muted-foreground">{[...new Set(person.evidence.map(identityLabel))].join(" · ")}</span>}
                     <span className="mt-2 block h-1.5 rounded-full bg-muted"><span className="block h-full rounded-full bg-primary"
                       style={{ width: usageBarWidth(person.total[metric] ?? 0, maxPersonMetric) }} /></span>
                   </button></td>
@@ -491,10 +370,6 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                   {moneyCells(person.total)}
                   <td className="pl-3 text-right tabular-nums">{count(person.total.requests)}</td>
                 </tr>{expanded && <tr className="border-b border-border/70 bg-muted/30"><td colSpan={llm ? 5 : 4} className="p-4">
-                   {llm && selected === "all" && <div className="mb-5">
-                     <p className="mb-2 text-sm font-medium">{t("evidence")}</p>
-                     {evidenceTable(person.evidence)}
-                   </div>}
                    <p className="mb-2 text-sm font-medium">{t("origins")}</p>
                    {person.apps.length ? <table className="table w-full text-left text-sm"><thead><tr>
                       <th>App</th><th className="text-right">{t("tokens")}</th>{moneyHeaders}<th className="text-right">{callsLabel}</th>
@@ -509,9 +384,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
                   {person.credentials.length ? <table className="table w-full text-left text-sm"><thead><tr>
                     <th>{t("key")}</th><th className="text-right">{t("tokens")}</th>{moneyHeaders}<th className="text-right">{callsLabel}</th>
                   </tr></thead><tbody>{person.credentials.map((key) => <tr key={JSON.stringify([key.id, key.kind])}>
-                    <td className="break-all">{key.id ? sourceLabel(key) : t("noKey")}{key.id && key.name && <span className="ml-2 text-xs text-muted-foreground">{key.id}</span>}
-                      {key.kind && <small className="block text-muted-foreground">{credentialLabel(key.kind)}</small>}
-                    </td>
+                    <td className="break-all">{key.id ? sourceLabel(key) : t("noKey")}{key.id && key.name && <span className="ml-2 text-xs text-muted-foreground">{key.id}</span>}</td>
                     <td className="text-right tabular-nums"><AccountingValue metric={key.accounting?.tokens} reported={key.total_tokens} /></td>
                     {moneyCells(key)}
                     <td className="text-right tabular-nums">{count(key.requests)}</td>

@@ -7,12 +7,9 @@ from typing import Literal
 import httpx
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
-from studio_collector.models import is_platform_subject
 
 from k8s_stack_studio.lib.dependencies import get_current_principal, get_settings
 from k8s_stack_studio.models.usage import UsageSourcesResponse
-
-BRIDGE_ID_LIMIT = 255
 
 
 class UsageKeyName(BaseModel):
@@ -20,8 +17,8 @@ class UsageKeyName(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    id: str = Field(min_length=1, max_length=BRIDGE_ID_LIMIT)
-    user_id: str = Field(min_length=1, max_length=BRIDGE_ID_LIMIT)
+    id: str = Field(min_length=1, max_length=255)
+    user_id: str = Field(min_length=1, max_length=255)
     kind: Literal["personal", "managed"]
     name: str = Field(min_length=1, max_length=255)
 
@@ -35,10 +32,7 @@ async def resolve_usage_key_names(result: UsageSourcesResponse, request: Request
         for person in result.people
         for key in person.credentials
         if key.id is not None
-        and len(key.id) <= BRIDGE_ID_LIMIT
         and person.user_id is not None
-        and len(person.user_id) <= BRIDGE_ID_LIMIT
-        and is_platform_subject(person.user_id)
         and key.kind in ("personal", "managed")
         and (is_admin or (person.user_id == principal.subject and key.kind == "personal"))
     }

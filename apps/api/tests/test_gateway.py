@@ -151,10 +151,7 @@ def test_route_credential_source_mcp_none(kind):
     entry["destinations"][0]["kind"] = kind
     entry["destinations"][0]["credential_modes"] = [{"source": "none", "required_permissions": []}]
     entry["routes"][0].update(
-        entry_mode="api",
-        caller_auth_modes=["neurwerk_bearer", "oidc_bearer"],
-        identity_header="Authorization",
-        provider_credential_source="none",
+        entry_mode="api", identity_header="Authorization", provider_credential_source="none"
     )
     GatewayCatalog.model_validate(data)
 
@@ -173,33 +170,6 @@ def test_route_identity_header_rejects_malformed_or_incompatible(header, entry_m
     data = catalog()
     entry = data["external-subscription-providers"][0]
     entry["routes"][0].update(entry_mode=entry_mode, identity_header=header)
-    if entry_mode == "api":
-        entry["routes"][0]["caller_auth_modes"] = ["neurwerk_bearer"]
-    with pytest.raises(ValueError):
-        GatewayCatalog.model_validate(data)
-
-
-@pytest.mark.parametrize(
-    "mode,source,header,methods",
-    [
-        ("api", "none", "Authorization", ["github_bearer"]),
-        ("api", "global", "Authorization", ["oidc_bearer", "github_bearer"]),
-        ("api", "override", "Authorization-Neurwerk", ["github_bearer"]),
-        ("api", "none", "Authorization", ["proxy_basic"]),
-        ("forward_proxy", "override", "Authorization", ["github_bearer"]),
-        ("forward_proxy", "override", "Proxy-Authorization", ["github_bearer"]),
-        ("forward_proxy", "override", "Proxy-Authorization", ["neurwerk_bearer"]),
-        ("forward_proxy", "override", "Proxy-Authorization", ["proxy_basic", "oidc_bearer"]),
-    ],
-)
-def test_other_routes_reject_incompatible_caller_methods(mode, source, header, methods):
-    data = catalog()
-    data["external-subscription-providers"][0]["routes"][0].update(
-        entry_mode=mode,
-        provider_credential_source=source,
-        identity_header=header,
-        caller_auth_modes=methods,
-    )
     with pytest.raises(ValueError):
         GatewayCatalog.model_validate(data)
 
@@ -211,15 +181,6 @@ def test_other_routes_reject_incompatible_caller_methods(mode, source, header, m
         {"id": "general-forward-proxy"},
         {"entry_mode": "api", "identity_header": "Authorization-Neurwerk"},
         {"caller_auth_modes": ["proxy_basic", "neurwerk_bearer"]},
-        {"caller_auth_modes": ["github_bearer"]},
-        {"identity_header": "Authorization"},
-        {"caller_auth_modes": ["github_bearer", "proxy_basic"], "identity_header": "Authorization"},
-        {"caller_auth_modes": ["github_bearer", "oidc_bearer"], "identity_header": "Authorization"},
-        {
-            "caller_auth_modes": ["github_bearer"],
-            "identity_header": "Authorization",
-            "provider_credential_source": "global",
-        },
         {"provider_credential_source": "global"},
         {"url": "http://proxy.example.test:8080"},
         {"url": "https://proxy.example.test:3128"},
@@ -271,19 +232,11 @@ def test_connector_setting_rejects_non_dns_or_localhost(hostname, monkeypatch):
         Settings()
 
 
-@pytest.mark.parametrize(
-    "method,header", [("proxy_basic", "Proxy-Authorization"), ("github_bearer", "Authorization")]
-)
-def test_copilot_projection_uses_only_configured_hostname(projection, monkeypatch, method, header):
+def test_copilot_projection_uses_only_configured_hostname(projection, monkeypatch):
     data = catalog()
     entry = data["external-subscription-providers"][0]
     route = entry["routes"][0]
-    route.update(
-        id="copilot-forward-proxy",
-        url="http://proxy.example.test:3128/",
-        caller_auth_modes=[method],
-        identity_header=header,
-    )
+    route.update(id="copilot-forward-proxy", url="http://proxy.example.test:3128/")
     entry["destinations"][0]["endpoint_ids"] = [route["id"]]
     Path(projection.gateway_catalog_file).write_text(json.dumps(data))
     permissions = frozenset(entry["destinations"][0]["required_permissions"])
@@ -294,8 +247,6 @@ def test_copilot_projection_uses_only_configured_hostname(projection, monkeypatc
     settings = Settings(gateway_catalog_file=projection.gateway_catalog_file)
     user_view = gateway.gateway_view(settings, permissions)
     assert [endpoint.url for endpoint in user_view.catalog.endpoints] == [route["url"]]
-    assert user_view.catalog.endpoints[0].caller_auth_modes == [method]
-    assert user_view.catalog.endpoints[0].identity_header == header
     assert gateway.gateway_view(settings, frozenset()).catalog.endpoints == []
 
 
@@ -640,12 +591,7 @@ def test_shared_proxy_is_observed_once_and_must_be_identical(projection, tmp_pat
     with pytest.raises(ValueError):
         GatewayCatalog.model_validate(data)
     second["routes"] = deepcopy(first["routes"])
-    for entry in (first, second):
-        entry["routes"][0].update(
-            entry_mode="api",
-            caller_auth_modes=["neurwerk_bearer"],
-            identity_header="Authorization-Neurwerk",
-        )
+    first["routes"][0]["entry_mode"] = second["routes"][0]["entry_mode"] = "api"
     with pytest.raises(ValueError):
         GatewayCatalog.model_validate(data)
 
@@ -697,10 +643,7 @@ def test_credential_modes_require_provision_and_global_permission(modes, grants,
     entry["provider_id"] = "example"
     if modes == ["global"]:
         entry["routes"][0].update(
-            entry_mode="api",
-            caller_auth_modes=["neurwerk_bearer"],
-            identity_header="Authorization",
-            provider_credential_source="global",
+            entry_mode="api", identity_header="Authorization", provider_credential_source="global"
         )
         entry["global_credential_status"] = "configured"
     destination = entry["destinations"][0]
