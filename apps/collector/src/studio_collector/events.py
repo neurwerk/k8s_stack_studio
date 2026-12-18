@@ -7,7 +7,7 @@ import hashlib
 import json
 from collections.abc import Iterable
 from contextlib import suppress
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -227,6 +227,15 @@ def _remember(
         raise SourceError
 
 
+class MissingEventIndexError(SourceError):
+    """The daily log index for this reporting hour is no longer available."""
+
+    def __init__(self, day: date) -> None:
+        """Retain only a requested day, never the upstream error payload."""
+        super().__init__()
+        self.day = day
+
+
 class EventSource:
     """Count each captured operation once, scoped to its producer and envelope."""
 
@@ -251,8 +260,35 @@ class EventSource:
             return InspectionBatch(events.values())
         return self.aggregate(events.values())
 
+    async def _open_scroll(
+        self, start: datetime, end: datetime, body: dict[str, object]
+    ) -> httpx.Response:
+        # A wildcard alone still succeeds after older indices have been archived.
+        # Require the bucket's UTC days in the same search, including late arrivals
+        # from other indices without counting the exclusive end as another day.
+        first = start.astimezone(UTC).date()
+        last = (end.astimezone(UTC) - timedelta(microseconds=1)).date()
+        days = (first + timedelta(days=i) for i in range((last - first).days + 1))
+        indices = {f"fluent-bit-{day:%Y.%m.%d}": day for day in days}
+        response = await self.client.post(
+            f"{self.url}/{','.join(indices)},fluent-bit-*/_search",
+            params={
+                "scroll": "2m",
+                "allow_partial_search_results": "false",
+                "allow_no_indices": "false",
+                "ignore_unavailable": "false",
+            },
+            json=body,
+        )
+        if response.status_code == 404:
+            match response.json():
+                case {"error": {"type": "index_not_found_exception", "index": str(index)}}:
+                    if index in indices:
+                        raise MissingEventIndexError(indices[index])
+        return response
+
     async def _snapshot(self, start: datetime, end: datetime) -> dict[UUID, Invocation]:
-        body = {
+        body: dict[str, object] = {
             "size": 1000,
             "sort": ["_doc"],
             "_source": [self.envelope],
@@ -280,15 +316,7 @@ class EventSource:
         fetched = 0
         total = None
         try:
-            response = await self.client.post(
-                f"{self.url}/fluent-bit-*/_search",
-                params={
-                    "scroll": "2m",
-                    "allow_partial_search_results": "false",
-                    "allow_no_indices": "false",
-                },
-                json=body,
-            )
+            response = await self._open_scroll(start, end, body)
             for _ in range(1000):
                 response.raise_for_status()
                 payload = response.json()
