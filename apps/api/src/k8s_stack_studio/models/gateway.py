@@ -22,6 +22,8 @@ Permissions = Annotated[list[Identifier], Field(max_length=128)]
 ObservedState = Literal["available", "unavailable", "unknown"]
 CredentialSource = Literal["global", "override", "none"]
 COPILOT_PROXY_ID = "copilot-forward-proxy"
+FORWARD_PROXY_ID = "forward-proxy"
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
@@ -39,6 +41,16 @@ def is_copilot_proxy_hostname(hostname: str) -> bool:
 
 class GatewayDocumentError(ValueError):
     """The public projection is inconsistent; never expose its original values."""
+
+
+def _private_proxy(route_id: object, url: str) -> bool:
+    """The two published IDs can share the configured private HTTP listener."""
+    if route_id == COPILOT_PROXY_ID:
+        return True
+    if route_id != FORWARD_PROXY_ID:
+        return False
+    parsed = urlsplit(url)
+    return parsed.scheme == "http" and parsed.hostname not in _LOOPBACK
 
 
 class GatewayModel(BaseModel):
@@ -98,7 +110,7 @@ class GatewayEndpoint(GatewayModel):
             self.entry_mode == "forward_proxy" and self.provider_credential_source != "override"
         ):
             raise GatewayDocumentError
-        if self.id == COPILOT_PROXY_ID and (
+        if _private_proxy(self.id, self.url) and (
             self.entry_mode != "forward_proxy" or self.caller_auth_modes != ["proxy_basic"]
         ):
             raise GatewayDocumentError
@@ -122,8 +134,8 @@ class GatewayEndpoint(GatewayModel):
     @field_validator("url")
     @classmethod
     def validate_url(cls, value: str, info: ValidationInfo) -> str:
-        """Only local examples and the declared Copilot proxy may use plain HTTP."""
-        if info.data.get("id") == COPILOT_PROXY_ID:
+        """Only local examples and the declared private listener may use plain HTTP."""
+        if _private_proxy(info.data.get("id"), value):
             hostname = (info.context or {}).get("copilot_proxy_hostname")
             if not isinstance(hostname, str) or not is_copilot_proxy_hostname(hostname):
                 raise GatewayDocumentError
@@ -134,7 +146,7 @@ class GatewayEndpoint(GatewayModel):
 
         parsed = urlsplit(value)
         _ = parsed.port
-        local = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        local = parsed.scheme == "http" and parsed.hostname in _LOOPBACK
         if (
             (parsed.scheme != "https" and not local)
             or not parsed.hostname
@@ -312,6 +324,7 @@ class GatewayCatalog(GatewayModel):
             raise GatewayDocumentError
         self_hosted_entries = {entry.id for entry in self.self_hosted_api_providers}
         subscription_entries = {entry.id for entry in self.external_subscription_providers}
+        provider_entries = {entry.id for entry in providers}
         self_hosted_models = {
             item.id
             for entry in self.self_hosted_api_providers
@@ -323,7 +336,14 @@ class GatewayCatalog(GatewayModel):
             if len({route.id for route in entry.routes}) != len(entry.routes):
                 raise GatewayDocumentError
             for route in entry.routes:
-                if route.id == COPILOT_PROXY_ID and entry.id not in subscription_entries:
+                if (route.id == COPILOT_PROXY_ID and entry.id not in subscription_entries) or (
+                    route.id == FORWARD_PROXY_ID
+                    and _private_proxy(route.id, route.url)
+                    and (
+                        entry.id not in provider_entries
+                        or entry.provider_id in (None, "github-copilot")
+                    )
+                ):
                     raise GatewayDocumentError
                 previous = routes.get(route.id)
                 if previous is not None and (
