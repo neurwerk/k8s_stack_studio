@@ -5,7 +5,30 @@ import pytest
 from studio_collector.models import Dimensions, UsageRow
 
 from k8s_stack_studio.lib.usage import source_breakdown
-from k8s_stack_studio.models.usage import Coverage
+from k8s_stack_studio.models.usage import Coverage, UsagePeriod
+
+
+@pytest.mark.parametrize(
+    ("billing", "state", "charge"),
+    [("subscription", "known", 0), ("override_api", "known", 0.25), ("unknown", "unknown", None)],
+)
+def test_catalogue_price_is_independent_of_usage_charge(billing, state, charge):
+    period = UsagePeriod()
+    period.add(
+        UsageRow(
+            dimensions=Dimensions(billing_classification=billing),
+            requests=Decimal(1),
+            cost_usd=Decimal("0.25"),
+            cost_known=Decimal(1),
+        )
+    )
+    assert period.cost_usd == period.accounting.cost_usd.complete_total == 0.25
+    usage = period.accounting.usage_cost_usd
+    assert (usage.state, usage.complete_total) == (state, charge)
+    if billing == "subscription":
+        assert period.usage_cost_usd == 0
+        period.qualify("llm", Coverage(complete=False))
+        assert usage.state == "partial" and usage.complete_total is None
 
 
 def test_app_key_and_person_views_conserve_measures_and_evidence():

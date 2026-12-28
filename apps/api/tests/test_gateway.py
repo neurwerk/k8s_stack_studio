@@ -177,13 +177,11 @@ def test_route_identity_header_rejects_malformed_or_incompatible(header, entry_m
 @pytest.mark.parametrize(
     "change",
     [
-        {},
         {"id": "general-forward-proxy"},
         {"entry_mode": "api", "identity_header": "Authorization-Neurwerk"},
         {"caller_auth_modes": ["proxy_basic", "neurwerk_bearer"]},
         {"provider_credential_source": "global"},
         {"url": "http://proxy.example.test:8080"},
-        {"url": "https://proxy.example.test:3128"},
         {"url": "http://other.example.test:3128"},
         {"url": "http://user:password@proxy.example.test:3128"},
         {"url": "http://@proxy.example.test:3128"},
@@ -193,23 +191,62 @@ def test_route_identity_header_rejects_malformed_or_incompatible(header, entry_m
         {"url": "http://proxy.example.test:3128#fragment"},
     ],
 )
-def test_http_proxy_requires_explicit_copilot_listener(change):
+@pytest.mark.parametrize("route_id", ["copilot-forward-proxy", "forward-proxy"])
+def test_http_proxy_rejects_misconfigured_private_listener(change, route_id):
     data = catalog()
     entry = data["external-subscription-providers"][0]
     route = entry["routes"][0]
-    route.update(id="copilot-forward-proxy", url="http://proxy.example.test:3128")
+    route.update(id=route_id, url="http://proxy.example.test:3128")
+    if route_id == "forward-proxy":
+        entry["provider_id"] = entry["destinations"][0]["provider_id"] = "anthropic"
     route.update(change)
     entry["destinations"][0]["endpoint_ids"] = [route["id"]]
     context = {"copilot_proxy_hostname": "proxy.example.test"}
-    if change:
+    with pytest.raises(ValueError):
+        GatewayCatalog.model_validate(data, context=context)
+
+
+@pytest.mark.parametrize("route_id", ["copilot-forward-proxy", "forward-proxy"])
+def test_private_listener_keeps_its_provider_groups(route_id):
+    data = catalog()
+    entry = data["external-subscription-providers"][0]
+    route = entry["routes"][0]
+    route.update(id=route_id, url="http://proxy.example.test:3128")
+    destination = entry["destinations"][0]
+    destination["endpoint_ids"] = [route_id]
+    generic = route_id == "forward-proxy"
+    entry["provider_id"] = destination["provider_id"] = "anthropic" if generic else "github-copilot"
+    context = {"copilot_proxy_hostname": "proxy.example.test"}
+    assert GatewayCatalog.model_validate(data, context=context).endpoints[0].url == route["url"]
+    for group in ("self-hosted-api-providers", "external-api-providers", "mcp-servers"):
+        moved = {**data, "external-subscription-providers": [], group: [entry]}
+        if generic and group != "mcp-servers":
+            assert GatewayCatalog.model_validate(moved, context=context).endpoints[0].id == route_id
+        else:
+            with pytest.raises(ValueError):
+                GatewayCatalog.model_validate(moved, context=context)
+    if generic:
+        entry["provider_id"] = destination["provider_id"] = "github-copilot"
+    else:
+        route["url"] = "https://proxy.example.test:3128"
+    with pytest.raises(ValueError):
+        GatewayCatalog.model_validate(data, context=context)
+
+
+def test_generic_proxy_keeps_https_and_loopback_and_requires_a_trusted_private_host():
+    data = catalog()
+    entry = data["external-subscription-providers"][0]
+    route = entry["routes"][0]
+    route["id"] = "forward-proxy"
+    entry["destinations"][0]["endpoint_ids"] = [route["id"]]
+    entry["provider_id"] = entry["destinations"][0]["provider_id"] = "openai"
+    for url in ("https://proxy.example.test", "http://127.0.0.1:3128"):
+        route["url"] = url
+        assert GatewayCatalog.model_validate(data).endpoints[0].url == url
+    route["url"] = "http://proxy.example.test:3128/"
+    for context in ({}, {"copilot_proxy_hostname": "other.example.test"}):
         with pytest.raises(ValueError):
             GatewayCatalog.model_validate(data, context=context)
-    else:
-        assert GatewayCatalog.model_validate(data, context=context).endpoints[0].url == route["url"]
-        for group in ("self-hosted-api-providers", "external-api-providers", "mcp-servers"):
-            misplaced = {**data, "external-subscription-providers": [], group: [entry]}
-            with pytest.raises(ValueError):
-                GatewayCatalog.model_validate(misplaced, context=context)
 
 
 @pytest.mark.parametrize(
