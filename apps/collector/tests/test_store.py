@@ -8,7 +8,7 @@ import asyncpg
 import pytest
 
 from studio_collector import store
-from studio_collector.models import Dimensions, UsageRow
+from studio_collector.models import Dimensions, SourceError, UsageRow
 from studio_collector.pricing import Account, Catalogue, Price
 
 START = datetime(2026, 11, 16, 10, tzinfo=UTC)
@@ -63,6 +63,81 @@ async def test_atomic_replace_vanished_groups_daily_corrections_and_failure(data
     assert await database.fetchval("SELECT failed FROM usage_source_status WHERE kind='mcp'")
     assert await database.fetchval("SELECT count(*) FROM usage_bucket_status WHERE kind='llm'") == 1
     assert await database.fetchval("SELECT sum(requests) FROM usage_daily_mcp") == 7
+
+
+async def test_websocket_replacement_keeps_native_usage_and_rejects_replayed_ids(database):
+    activation = await store.metadata(database, TZ, "websocket")
+    end = START + timedelta(hours=1)
+    native = UsageRow(dimensions=Dimensions(model="example"), requests=Decimal(3))
+    dispatched = UsageRow(
+        dimensions=Dimensions(model="example", transport="websocket"),
+        requests=Decimal(1),
+        total_tokens=12,
+        tokens_known=Decimal(1),
+    )
+    event_id = uuid4()
+
+    async def save(start, fingerprint):
+        until = start + timedelta(hours=1)
+        await store.replace(
+            database,
+            "websocket",
+            start,
+            until,
+            until,
+            TZ,
+            [dispatched],
+            dispatches={event_id: fingerprint},
+        )
+
+    await store.replace(database, "llm", START, end, end, TZ, [native])
+    await save(START, bytes(32))
+    await store.initialize(database, TZ)
+    assert await store.metadata(database, TZ, "websocket") == activation
+    await save(START, bytes(32))
+    with pytest.raises(SourceError):
+        await save(end, b"x" * 32)
+    with pytest.raises(SourceError):
+        await save(START, b"x" * 32)
+    with pytest.raises(SourceError):
+        await store.replace(database, "websocket", START, end, end, TZ, [])
+    with pytest.raises(SourceError):
+        await store.replace(
+            database,
+            "websocket",
+            START,
+            end,
+            end,
+            TZ,
+            [dispatched],
+            dispatches={uuid4(): bytes(32)},
+        )
+    assert await database.fetchval("SELECT count(*) FROM usage_dispatches") == 1
+    # A late interrupted create adds one request, but no token observation.
+    late = uuid4()
+    ids = {event_id: bytes(32), late: b"l" * 32}
+    updated = dispatched.model_copy(
+        update={"requests": Decimal(2), "errors": 1, "counter_samples": {"errors": 2}}
+    )
+    for _ in range(2):
+        await store.replace(database, "websocket", START, end, end, TZ, [updated], dispatches=ids)
+    with pytest.raises(SourceError):
+        await save(START, bytes(32))
+    await store.failed(database, "websocket")
+    await store.replace(database, "llm", START, end, end, TZ, [native])
+    assert dict(await database.fetch("SELECT id,fingerprint FROM usage_dispatches")) == ids
+    for table in ("usage_hourly_llm", "usage_daily_llm"):
+        totals = await database.fetchrow(
+            f"SELECT sum(requests),sum(total_tokens),sum(tokens_known),sum(errors),"
+            f"sum(errors_samples) FROM {table}"
+        )
+        assert tuple(totals) == (5, 12, 1, 1, 2)
+    assert await database.fetchval("SELECT count(*) FROM usage_bucket_status") == 2
+    assert await database.fetchval("SELECT failed FROM usage_source_status WHERE kind='websocket'")
+    progress = await database.fetchval(
+        "SELECT completed_through FROM usage_source_status WHERE kind='websocket'"
+    )
+    assert progress == end
 
 
 async def test_price_snapshot_survives_config_edits_and_daily_is_hourly_sum(database):

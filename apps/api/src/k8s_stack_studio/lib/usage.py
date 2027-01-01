@@ -79,11 +79,40 @@ class UsageReader:
     async def coverage(
         self,
         connection: asyncpg.Connection,
-        kind: Kind,
+        filters: UsageFilters,
         start: datetime,
         end: datetime,
         *,
         provisional: bool = False,
+    ) -> Coverage:
+        """Require each selected source independently, starting at its own cutover."""
+        if filters.transport == "websocket":
+            return await self._coverage(connection, "websocket", start, end, provisional)
+        result = await self._coverage(connection, filters.kind, start, end, provisional)
+        if filters.kind == "mcp" or filters.native_only:
+            return result
+        cutover = await store.metadata(connection, self.timezone, "websocket")
+        if end <= cutover:
+            return result
+        socket = await self._coverage(
+            connection, "websocket", max(cutover, start), end, provisional
+        )
+        result.complete &= socket.complete
+        result.stale |= socket.stale
+        result.refreshed_at = (
+            min(result.refreshed_at, socket.refreshed_at)
+            if result.refreshed_at and socket.refreshed_at
+            else None
+        )
+        return result
+
+    async def _coverage(
+        self,
+        connection: asyncpg.Connection,
+        kind: store.Source,
+        start: datetime,
+        end: datetime,
+        provisional: bool,
     ) -> Coverage:
         """Distinguish successful empty buckets, missing history and stale sources."""
         activation = await store.metadata(connection, self.timezone, kind)
@@ -100,16 +129,18 @@ class UsageReader:
         )
         through = {row["bucket_start"]: row["collected_through"] for row in collected}
         refreshed = status["succeeded_at"] if status else None
-        # For a live bucket, coverage is complete through its latest collection.
+        through_time = status["completed_through"] if status else None
+        # Only the open calendar hour can stop at the latest collection. A lagging
+        # source must still account for every elapsed hour, including empty ones.
         latest = max(through.values(), default=start)
         provisional = provisional or end > now
-        expected_end = min(end, now, latest) if provisional else end
+        live_end = min(end, now, latest) if provisional else end
         complete = (
             start >= activation
-            and expected_end > start
+            and live_end > start
             and all(
-                through.get(a, a) >= min(b, expected_end)
-                for a, b in hours(start, expected_end, self.timezone)
+                through.get(a, a) >= min(b, end if b <= now else live_end)
+                for a, b in hours(start, min(end, now), self.timezone)
             )
         )
         return Coverage(
@@ -119,7 +150,8 @@ class UsageReader:
             stale=not status
             or status["failed"]
             or refreshed is None
-            or now - refreshed > timedelta(minutes=30),
+            or through_time is None
+            or now - min(refreshed, through_time) > timedelta(minutes=30),
             provisional=provisional,
             estimated=False,
         )
@@ -167,6 +199,8 @@ class UsageReader:
         }
         if filters.transport == "unknown":
             conditions.append("dimensions->>'transport' IS NULL")
+        elif filters.transport == "websocket":
+            conditions.append("dimensions->>'transport' = 'websocket'")
         elif filters.transport:
             values.append(filters.transport)
             conditions.append("(dimensions->>'transport' IS NULL OR dimensions->>'transport' = $3)")
@@ -242,7 +276,7 @@ class UsageReader:
             days = await self._days(connection, user_id, start, end, filters)
             coverage = await self.coverage(
                 connection,
-                filters.kind,
+                filters,
                 midnight(start, self.timezone),
                 midnight(end + timedelta(days=1), self.timezone),
             )
@@ -286,7 +320,7 @@ class UsageReader:
             until = min(day + timedelta(days=step - 1), end)
             coverage = await self.coverage(
                 connection,
-                filters.kind,
+                filters,
                 midnight(day, self.timezone),
                 midnight(until + timedelta(days=1), self.timezone),
             )
@@ -326,7 +360,7 @@ class UsageReader:
             models[key].add(row)
         for point in points.values():
             for model in point.models:
-                model.qualify(filters.kind, point.coverage)
+                model.qualify(filters.kind, point.coverage, native_only=filters.native_only)
         return list(points.values())
 
     async def fetch_all_daily_usage(
@@ -347,6 +381,8 @@ class UsageReader:
     ) -> UsageSourcesResponse:
         """Reuse stable IDs and existing name resolution for all drilldowns."""
         start, end = date_range(start, end, datetime.now(UTC), self.timezone)
+        if filters.request_id and (end - start).days >= 90:
+            raise InvalidUsageRangeError
         a, b = midnight(start, self.timezone), midnight(end + timedelta(days=1), self.timezone)
         unattributed: set[datetime] = set()
         async with self.connection() as connection:
@@ -359,10 +395,18 @@ class UsageReader:
                 daily=not bool(filters.request_id),
                 unattributed=unattributed,
             )
-            coverage = await self.coverage(connection, filters.kind, a, b)
+            coverage = await self.coverage(connection, filters, a, b)
             if unattributed:
                 coverage.complete = False
-        return source_breakdown(rows, filters.kind, coverage, self.timezone.key, start, end)
+        return source_breakdown(
+            rows,
+            filters.kind,
+            coverage,
+            self.timezone.key,
+            start,
+            end,
+            native_only=filters.native_only,
+        )
 
     async def fetch_user_breakdown(
         self,
@@ -390,10 +434,11 @@ class UsageReader:
         totals: dict[str, UsagePeriod] = {}
         coverage: dict[str, Coverage] = {}
         async with self.connection() as connection:
-            activation = await store.metadata(connection, self.timezone, filters.kind)
+            source: store.Source = "websocket" if filters.transport == "websocket" else filters.kind
+            activation = await store.metadata(connection, self.timezone, source)
             for name, (start, end) in periods(now, self.timezone, activation).items():
                 coverage[name] = await self.coverage(
-                    connection, filters.kind, start, end, provisional=end == now
+                    connection, filters, start, end, provisional=end == now
                 )
                 totals[name] = UsagePeriod()
                 # Calendar reports use daily summaries; rolling starts have
@@ -419,7 +464,7 @@ class UsageReader:
                     totals[name].add(row)
                 if unattributed or (aligned != start and start != activation):
                     coverage[name].complete = False
-                totals[name].qualify(filters.kind, coverage[name])
+                totals[name].qualify(filters.kind, coverage[name], native_only=filters.native_only)
         return UsageResponse.model_validate({**totals, "coverage": coverage})
 
     async def fetch_billing(self, day: date) -> list[ProviderEstimate]:
@@ -461,7 +506,7 @@ class UsageReader:
                 )
                 calls = sum((r["requests"] for r in records), Decimal(0))
                 gross = sum((r["cost_usd"] for r in records), Decimal(0))
-                coverage = await self.coverage(connection, "mcp", start, end)
+                coverage = await self.coverage(connection, UsageFilters(kind="mcp"), start, end)
                 price = account.at(start)
                 # New mid-cycle activation can show a partial estimate, but never
                 # claim a full provider bill or repeat the fee per tool/person.
@@ -515,6 +560,8 @@ def source_breakdown(
     timezone: str,
     start: date,
     end: date,
+    *,
+    native_only: bool = False,
 ) -> UsageSourcesResponse:
     """Build independent app/key/origin views without counting any view twice."""
     apps: dict[str | None, UsageSource] = {}
@@ -550,7 +597,7 @@ def source_breakdown(
         *person_keys.values(),
         *(p.total for p in people.values()),
     ]:
-        value.qualify(kind, coverage)
+        value.qualify(kind, coverage, native_only=native_only)
     return UsageSourcesResponse(
         timezone=timezone,
         start_date=start,

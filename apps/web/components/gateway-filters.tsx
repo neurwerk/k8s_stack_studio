@@ -39,6 +39,7 @@ export function GatewayClassificationFilters({ value, onChange }: {
         {identifiers.map(([key, label]) => <label key={key} className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
           {label}
           <input aria-label={label} className="input input-bordered w-full bg-base-100 text-sm" maxLength={255} value={value[key] ?? ""}
+            disabled={key === "request_id" && value.transport === "websocket"}
             onChange={(event) => { onChange({ ...value, [key]: event.target.value }); }} />
         </label>)}
       </div>

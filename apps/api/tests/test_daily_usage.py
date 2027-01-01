@@ -95,6 +95,8 @@ async def test_account_wide_reports_require_admin(daily_api, path):
         {"user_id": "other"},
         {"attributes": '{"agentgateway.user":"other"}'},
         {"kind": "other"},
+        {"transport": "websocket", "request_id": "upgrade"},
+        {"transport": "websocket", "kind": "mcp"},
         {"start": "bad-date"},
     ],
 )

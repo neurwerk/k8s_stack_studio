@@ -62,6 +62,12 @@ async def test_native_dimensions_reported_sums_and_completeness():
     assert row.cost_known == row.tokens_known == 2
 
 
+async def test_native_websocket_upgrades_never_add_requests_tokens_or_charges():
+    http = group(**{"neurwerk.transport": "http"})
+    upgrade = group(**{"neurwerk.transport": "websocket"})
+    assert await collect_llm([http, upgrade]) == await collect_llm([http])
+
+
 @pytest.mark.parametrize(
     "groups",
     [

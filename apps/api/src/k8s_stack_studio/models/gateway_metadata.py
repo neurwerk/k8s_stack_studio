@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 from studio_collector.models import Transport
 
 MetadataValue = Annotated[
@@ -53,6 +53,20 @@ class UsageFilters(GatewayFilters):
     transport: Transport | Literal["unknown"] | None = None
     server: MetadataValue | None = None
     tool: MetadataValue | None = None
+
+    @model_validator(mode="after")
+    def validate_websocket(self) -> Self:
+        """A socket upgrade's request ID cannot identify individual model operations."""
+        if self.transport == "websocket" and (self.kind != "llm" or self.request_id):
+            raise ValueError("WebSocket usage requires an LLM query without a request ID.")  # noqa: TRY003
+        return self
+
+    @property
+    def native_only(self) -> bool:
+        """Only native analytics can answer an HTTP transport or request-ID lookup."""
+        return self.kind == "llm" and (
+            self.request_id is not None or self.transport in ("http", "sse", "unknown")
+        )
 
 
 class UsageQuery(UsageFilters):

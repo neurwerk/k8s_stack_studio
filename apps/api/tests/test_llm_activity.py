@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -107,7 +109,10 @@ async def activity_api():
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
-            yield client, calls, state
+            # Keep the fixed observations inside the default 90-day activity window.
+            with patch("k8s_stack_studio.controllers.llm_logs.datetime") as clock:
+                clock.now.return_value = datetime(2026, 10, 8, tzinfo=UTC)
+                yield client, calls, state
 
 
 async def test_personal_activity_boundary(activity_api):
