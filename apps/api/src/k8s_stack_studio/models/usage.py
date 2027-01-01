@@ -69,21 +69,27 @@ class PeriodAccounting(UsageAccounting):
     """Keep the original catalogue amount independent of usage-based costs."""
 
     usage_cost_usd: UsageMetric = Field(default_factory=UsageMetric)
+    errors: UsageMetric = Field(default_factory=UsageMetric)
 
 
 class UsagePeriod(BaseModel):
     """A single, non-overlapping set of stored usage rows."""
 
     requests: int = Field(default=0, ge=0)
+    errors: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
     cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
-    request_scope: Literal["native_llm_records", "mcp_calls"] = "native_llm_records"
+    request_scope: Literal["llm_operations", "native_llm_records", "mcp_calls"] = "llm_operations"
     usage_cost_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
     accounting: PeriodAccounting = Field(default_factory=PeriodAccounting)
 
     def add(self, row: UsageRow) -> None:
         """Combine whole invocation counts from the reporting store."""
         self.requests += int(row.requests)
+        self.errors += row.errors or 0
+        self.accounting.errors.add(
+            row.errors or 0, float(row.requests), row.counter_samples.get("errors", 0)
+        )
         self.total_tokens += row.total_tokens
         self.cost_usd += float(row.cost_usd)
         self.accounting.tokens.add(row.total_tokens, float(row.requests), float(row.tokens_known))
@@ -101,12 +107,16 @@ class UsagePeriod(BaseModel):
         else:
             self.accounting.usage_cost_usd.add(0, float(row.requests), known=covered)
 
-    def qualify(self, kind: Kind, coverage: Coverage) -> None:
+    def qualify(self, kind: Kind, coverage: Coverage, *, native_only: bool = False) -> None:
         """Apply collection and metric availability after summing rows."""
         if kind == "mcp":
             self.request_scope = "mcp_calls"
             self.accounting.tokens.unavailable()
+            self.accounting.errors.unavailable()
+        elif native_only:
+            self.request_scope = "native_llm_records"
         if not coverage.complete:
+            self.accounting.errors.unavailable()
             self.accounting.tokens.unavailable()
             self.accounting.cost_usd.unavailable()
             self.accounting.usage_cost_usd.unavailable()

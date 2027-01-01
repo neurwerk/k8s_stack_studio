@@ -9,8 +9,6 @@ import {
 
 import { fetchUser } from "@/lib/api/admin";
 import { AccountingValue } from "@/components/accounting-value";
-import { GatewayClassificationFilters } from "@/components/gateway-filters";
-import type { GatewayFilters } from "@/lib/api/gateway-metadata";
 import { fetchAllDailyUsage, fetchUsagePeople, fetchUsageSources, fetchUserDailyUsage } from "@/lib/api/usage";
 import type { UsageDateRange, UsageKind, UsagePeople, UsagePeriod, UsageSources, UsageSource, UsagePersonSources, UserDailyUsage } from "@/lib/api/usage";
 import { useCurrentUserId, useHasRole, useIsKeycloakAdmin } from "@/lib/auth/roles";
@@ -48,7 +46,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
 }) {
   const t = useTranslations("usage");
   const locale = useLocale();
-  const billing = useTranslations("gatewayFilters");
+  const billing = useTranslations("gatewayBilling");
   function count(value: number): string {
     return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
   }
@@ -91,8 +89,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dateError, setDateError] = useState<string | null>(null);
-  const [filters, setFilters] = useState<GatewayFilters>({});
-  const key = JSON.stringify([selected, range?.start, range?.end, filters, refresh, kind]);
+  const key = JSON.stringify([selected, range?.start, range?.end, refresh, kind]);
   const shown = result?.key === key ? result : undefined;
   const ranked = useMemo(() => [...(shown?.sources.people ?? [])].sort((a, b) =>
     (b.total[metric] ?? 0) - (a.total[metric] ?? 0) || (a.user_id ?? "").localeCompare(b.user_id ?? "")), [shown?.sources.people, metric]);
@@ -106,16 +103,16 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
       setError(null);
       try {
         const getDaily = (bounds?: UsageDateRange) => selected === "all"
-          ? fetchAllDailyUsage(bounds, controller.signal, filters, kind)
-          : fetchUserDailyUsage(selected, bounds, controller.signal, filters, kind);
+          ? fetchAllDailyUsage(bounds, controller.signal, {}, kind)
+          : fetchUserDailyUsage(selected, bounds, controller.signal, {}, kind);
         let usage = await getDaily(range);
         const bounds = range ?? presetRange(usage.today, "month");
         if (usage.start_date !== bounds.start || usage.end_date !== bounds.end) {
           usage = await getDaily(bounds);
         }
         const [people, sources] = await Promise.all([
-          isAdmin ? fetchUsagePeople(bounds, controller.signal, filters, kind) : Promise.resolve(null),
-          fetchUsageSources(selected === "all" ? null : selected, bounds, controller.signal, filters, kind),
+          isAdmin ? fetchUsagePeople(bounds, controller.signal, {}, kind) : Promise.resolve(null),
+          fetchUsageSources(selected === "all" ? null : selected, bounds, controller.signal, {}, kind),
         ]);
         if (controller.signal.aborted) return;
         setResult({ key, range: bounds, usage, people, sources });
@@ -130,7 +127,7 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
     };
     void load();
     return () => { controller.abort(); };
-  }, [selected, range, isAdmin, key, filters, kind]);
+  }, [selected, range, isAdmin, key, kind]);
 
   useEffect(() => { resolvedProfiles.current.clear(); }, [refresh, canReadNames]);
 
@@ -219,7 +216,6 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
             checked={kind === "mcp"} onChange={(event) => {
               setKind(event.target.checked ? "mcp" : "llm");
               if (event.target.checked) {
-                setFilters((current) => ({ ...current, transport: "" }));
                 if (metric !== "requests") setMetric("cost_usd");
                 if (modelMetric !== "requests") setModelMetric("cost_usd");
                 if (originMetric !== "requests") setOriginMetric("cost_usd");
@@ -295,21 +291,6 @@ function UsageDashboard({ userId, isAdmin, canReadNames }: {
           </span>
           {dateError && <p role="alert" className="w-full text-sm text-destructive">{dateError}</p>}
         </form>
-        <details className="mt-4">
-          <summary className="cursor-pointer text-sm">{t("moreFilters")}</summary>
-          {llm && <label className="mt-3 flex max-w-xs flex-col gap-1 text-xs text-muted-foreground">
-            {t("transport")}
-            <select className={control} value={filters.transport ?? ""}
-              onChange={(event) => { setFilters({ ...filters, transport: event.target.value }); }}>
-              <option value="">{billing("all")}</option>
-              <option value="http">HTTP</option>
-              <option value="sse">SSE</option>
-              <option value="unknown">{t("stateUnknown")}</option>
-            </select>
-          </label>}
-          <div className="mt-3"><GatewayClassificationFilters value={filters} onChange={setFilters} /></div>
-        </details>
-        {Object.values(filters).some(Boolean) && <button type="button" className="btn btn-outline mt-3" onClick={() => { setFilters({}); }}>{t("clear")}</button>}
       </section>
 
       {!shown && (

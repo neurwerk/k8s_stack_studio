@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import override
+from unittest.mock import Mock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -30,8 +31,10 @@ async def reporting():
     timezone = ZoneInfo("UTC")
     await store.initialize(connection, timezone)
     await connection.execute(
-        "UPDATE usage_meta SET activated_at=$1,mcp_events_activated_at=$1",
+        "UPDATE usage_meta SET activated_at=$1,mcp_events_activated_at=$1,"
+        "websocket_activated_at=$2",
         datetime(2026, 11, 1, tzinfo=UTC),
+        datetime(2026, 11, 4, tzinfo=UTC),
     )
 
     class Reader(UsageReader):
@@ -99,6 +102,129 @@ async def test_sql_scope_filters_daily_consistency_missing_and_zero(reporting):
         connection, "self", start, start + timedelta(days=1), UsageQuery(), daily=False
     )
     assert sum(row.requests for _, row in hourly) == result.days[0].models[0].requests
+
+
+async def test_disjoint_source_hours_and_cutover_do_not_hide_missing_usage(reporting):
+    reader, connection = reporting
+    activation = datetime(2026, 11, 4, tzinfo=UTC)
+    start = activation - timedelta(hours=1)
+    end = activation + timedelta(hours=2)
+    all_models = UsageQuery()
+    socket = UsageQuery(transport="websocket")
+
+    async def empty(source: store.Source, a: datetime) -> None:
+        b = a + timedelta(hours=1)
+        await store.replace(connection, source, a, b, b, ZoneInfo("UTC"), [])
+
+    await empty("llm", start)
+    await empty("llm", activation)
+    await empty("websocket", end - timedelta(hours=1))
+    assert (await reader.coverage(connection, all_models, start, activation)).complete
+    assert not (await reader.coverage(connection, socket, start, activation)).complete
+    assert not (await reader.coverage(connection, all_models, start, end)).complete
+    await empty("websocket", activation)
+    await empty("llm", end - timedelta(hours=1))
+    combined = await reader.coverage(connection, all_models, start, end)
+    assert combined.complete and combined.stale
+    await connection.execute("UPDATE usage_source_status SET completed_through=now()")
+    assert not (await reader.coverage(connection, all_models, start, end)).stale
+    await store.failed(connection, "websocket")
+    assert (await reader.coverage(connection, all_models, start, end)).stale
+    assert not (await reader.coverage(connection, UsageQuery(transport="sse"), start, end)).stale
+
+
+async def test_live_report_requires_closed_hours_from_both_sources(reporting, monkeypatch):
+    reader, connection = reporting
+    start = datetime(2026, 11, 4, 8, tzinfo=UTC)
+    hour = timedelta(hours=1)
+    now = start + 2 * hour + timedelta(minutes=15)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+    monkeypatch.setattr("k8s_stack_studio.lib.usage.datetime", clock)
+
+    async def collect(source: store.Source, a: datetime, through: datetime) -> None:
+        await store.replace(connection, source, a, a + hour, through, reader.timezone, [])
+
+    for source in ("llm", "websocket"):
+        await collect(source, start, start + hour)
+    await collect("llm", start + hour, start + 2 * hour)
+    await collect("llm", start + 2 * hour, now)
+    filters = UsageQuery()
+    missing = await reader.coverage(connection, filters, start, now, provisional=True)
+    assert missing.provisional and not missing.complete
+    await collect("websocket", start + hour, start + 2 * hour)
+    await collect("websocket", start + 2 * hour, now - timedelta(minutes=5))
+    partial = await reader.coverage(connection, filters, start, now, provisional=True)
+    assert partial.provisional and partial.complete
+
+
+async def test_socket_usage_is_scoped_and_unaffected_by_unknown_native_transport(reporting):
+    reader, connection = reporting
+    start = datetime(2026, 11, 4, tzinfo=UTC)
+    day = start.date()
+    filters = UsageQuery(transport="websocket")
+    native = UsageRow(
+        dimensions=Dimensions(principal_id="self", model="m", billing_classification="global_api"),
+        requests=Decimal(5),
+        cost_known=Decimal(5),
+        cost_usd=Decimal("1.25"),
+    )
+    await store.replace(
+        connection,
+        "llm",
+        start,
+        start + timedelta(hours=1),
+        start + timedelta(hours=1),
+        ZoneInfo("UTC"),
+        [native],
+    )
+    for hour in range(24):
+        a = start + timedelta(hours=hour)
+        b = a + timedelta(hours=1)
+        rows = [
+            UsageRow(
+                dimensions=Dimensions(
+                    principal_id=owner,
+                    model="m",
+                    transport="websocket",
+                    billing_classification="subscription",
+                ),
+                requests=Decimal(1),
+                cost_known=Decimal(1),  # Old collector treated the subscription as a price.
+                errors=errors,
+                counter_samples={"errors": 1},
+            )
+            for owner, errors in (("self", 0), ("other", 1))
+            if not hour
+        ]
+        await store.replace(
+            connection,
+            "websocket",
+            a,
+            b,
+            b,
+            ZoneInfo("UTC"),
+            rows,
+            dispatches={uuid4(): bytes(32) for _ in rows},
+        )
+    own = await reader.fetch_daily_usage("self", day, day, filters)
+    assert own.coverage.complete and own.days[0].coverage.complete
+    (model,) = own.days[0].models
+    assert model.requests == 1 and model.accounting.errors.complete_total == 0
+    assert model.accounting.tokens.complete_total is None
+    assert model.accounting.cost_usd.state == "unknown"
+    assert model.accounting.usage_cost_usd.complete_total == 0
+    people = await reader.fetch_user_breakdown(day, day, filters)
+    assert {u.user_id: u.errors for u in people.users} == {"self": 0, "other": 1}
+    sources = await reader.fetch_source_breakdown("self", day, day, filters)
+    assert [p.total.requests for p in sources.people] == [1]
+    hourly = await reader.rows(connection, "self", start, b, filters, daily=False)
+    assert sum(row.requests for _, row in hourly) == 1
+    assert hourly[0][1].cost_known == 0
+    combined = await reader.fetch_daily_usage("self", day, day)
+    accounting = combined.days[0].models[0].accounting
+    assert accounting.errors.state == accounting.cost_usd.state == "partial"
+    assert accounting.cost_usd.reported_sum == 1.25
 
 
 async def test_long_chart_points_keep_totals_and_missing_previous_year(reporting):

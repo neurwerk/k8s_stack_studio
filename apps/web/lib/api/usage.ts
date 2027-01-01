@@ -25,15 +25,17 @@ export interface UsageAccounting {
   tokens: UsageMetric;
   cost_usd: UsageMetric;
   usage_cost_usd?: UsageMetric;
+  errors?: UsageMetric;
 }
 
 /** Aggregated usage for a calendar or rolling period. */
 export interface UsagePeriod {
   requests: number;
+  errors?: number;
   total_tokens: number;
   cost_usd: number;
   usage_cost_usd?: number;
-  request_scope?: "native_llm_records" | "mcp_calls";
+  request_scope?: "llm_operations" | "native_llm_records" | "mcp_calls";
   accounting?: UsageAccounting;
 }
 
@@ -65,6 +67,7 @@ export interface UsagePeople {
   timezone: string;
   start_date: string;
   end_date: string;
+  coverage?: UsageCoverage;
   users: UsagePerson[];
 }
 
@@ -86,6 +89,7 @@ export interface UsageSources {
   timezone: string;
   start_date: string;
   end_date: string;
+  coverage?: UsageCoverage;
   apps: UsageSource[];
   credentials: UsageSource[];
   origins: UsageSource[];

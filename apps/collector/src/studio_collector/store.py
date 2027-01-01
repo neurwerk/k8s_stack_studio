@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import asyncpg
 
 from studio_collector.calendar import midnight
-from studio_collector.models import Kind, LlmCounters, StoreError, UsageRow
+from studio_collector.models import Kind, LlmCounters, SourceError, StoreError, UsageRow
 from studio_collector.pricing import Catalogue
 
 WRITER_LOCK = 819402561
@@ -51,9 +53,14 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
                 pricing jsonb,
                 PRIMARY KEY(kind, bucket_start)
             );
+            CREATE TABLE IF NOT EXISTS usage_dispatches (
+                id uuid PRIMARY KEY,
+                bucket_start timestamptz NOT NULL,
+                fingerprint bytea NOT NULL CHECK(octet_length(fingerprint) = 32)
+            );
+            CREATE INDEX IF NOT EXISTS usage_dispatches_bucket ON usage_dispatches(bucket_start);
         """)
-        # Keep the existing native and MCP watermarks. WebSocket operations will have
-        # their own progress and failure state even though they share the LLM tables.
+        # WebSocket and native usage share LLM tables but have independent watermarks.
         for status in ("usage_source_status", "usage_bucket_status"):
             if not await connection.fetchval(
                 "SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid=$1::text::regclass "
@@ -71,6 +78,10 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
         )
         await connection.execute(
             "ALTER TABLE usage_meta ADD COLUMN IF NOT EXISTS mcp_events_activated_at timestamptz"
+        )
+        await connection.execute(
+            "ALTER TABLE usage_meta ADD COLUMN IF NOT EXISTS websocket_activated_at "
+            "timestamptz NOT NULL DEFAULT date_trunc('second', now())"
         )
         await connection.execute(
             "ALTER TABLE usage_source_status ADD COLUMN IF NOT EXISTS completed_through timestamptz"
@@ -136,12 +147,14 @@ async def initialize(connection: asyncpg.Connection, timezone: ZoneInfo) -> None
 
 
 async def metadata(
-    connection: asyncpg.Connection, timezone: ZoneInfo, kind: Kind = "llm"
+    connection: asyncpg.Connection, timezone: ZoneInfo, kind: Source = "llm"
 ) -> datetime:
     """Check schema/calendar identity; calendar changes require a fresh activation."""
     row = await connection.fetchrow("SELECT * FROM usage_meta WHERE singleton")
     if not row or row["version"] != 1 or row["timezone"] != timezone.key:
         raise StoreError
+    if kind == "websocket":
+        return row["websocket_activated_at"]
     return row["mcp_events_activated_at"] if kind == "mcp" else row["activated_at"]
 
 
@@ -155,6 +168,31 @@ async def pricing_for(
     return Catalogue.model_validate_json(saved) if saved else catalogue.at(start)
 
 
+async def _register_dispatches(
+    connection: asyncpg.Connection, start: datetime, events: dict[UUID, bytes]
+) -> None:
+    # A late refresh may add dispatches, never erase one after log retention or index loss.
+    ids, fingerprints = list(events), list(events.values())
+    await connection.execute(
+        "INSERT INTO usage_dispatches(id, fingerprint, bucket_start) "
+        "SELECT id, fingerprint, $3 FROM unnest($1::uuid[], $2::bytea[]) "
+        "AS batch(id, fingerprint) ON CONFLICT DO NOTHING",
+        ids,
+        fingerprints,
+        start,
+    )
+    if await connection.fetchval(
+        "SELECT EXISTS(SELECT FROM unnest($1::uuid[], $2::bytea[]) AS batch(id, fingerprint) "
+        "JOIN usage_dispatches AS saved USING(id) "
+        "WHERE saved.fingerprint <> batch.fingerprint OR saved.bucket_start <> $3) "
+        "OR EXISTS(SELECT FROM usage_dispatches WHERE bucket_start=$3 AND NOT (id=ANY($1)))",
+        ids,
+        fingerprints,
+        start,
+    ):
+        raise SourceError
+
+
 async def replace(
     connection: asyncpg.Connection,
     source: Source,
@@ -164,11 +202,16 @@ async def replace(
     timezone: ZoneInfo,
     rows: list[UsageRow],
     pricing: Catalogue | None = None,
+    *,
+    dispatches: dict[UUID, bytes] | None = None,
 ) -> None:
     """Replace one source's bucket and daily rollup without touching other sources."""
     from datetime import timedelta
 
     kind: Kind = "mcp" if source == "mcp" else "llm"
+    expected = sum(row.requests for row in rows) if source == "websocket" else 0
+    if len(dispatches or {}) != expected:
+        raise SourceError
     hourly, daily = TABLES["hourly", kind], TABLES["daily", kind]
     partition = ""
     if kind == "llm":
@@ -193,6 +236,8 @@ async def replace(
             sums += f", {aggregate}({name})"
         sums += "".join(f", SUM({name}_samples)" for name in LLM_COUNTERS)
     async with connection.transaction():
+        if source == "websocket":
+            await _register_dispatches(connection, start, dispatches or {})
         await connection.execute(f"DELETE FROM {hourly} WHERE bucket_start=$1{partition}", start)  # noqa: S608
         for row in rows:
             values = [
@@ -240,11 +285,15 @@ async def replace(
         )
         await connection.execute(
             """
-            INSERT INTO usage_source_status(kind,attempted_at,succeeded_at)
-            VALUES($1,now(),now()) ON CONFLICT(kind) DO UPDATE SET
-                attempted_at=now(),succeeded_at=now(),failed=false
+            INSERT INTO usage_source_status(kind,attempted_at,succeeded_at,completed_through)
+            VALUES($1,now(),now(),$2) ON CONFLICT(kind) DO UPDATE SET
+                attempted_at=now(),succeeded_at=now(),failed=false,
+                completed_through=GREATEST(
+                    usage_source_status.completed_through,excluded.completed_through
+                )
         """,
             source,
+            through,
         )
 
 
@@ -261,7 +310,7 @@ async def failed(connection: asyncpg.Connection, kind: Source) -> None:
 
 def decode(row: asyncpg.Record) -> UsageRow:
     """Read the same normalized measures from hourly and daily records."""
-    return UsageRow.model_validate(
+    usage = UsageRow.model_validate(
         {
             "dimensions": json.loads(row["dimensions"]),
             **{name: row[name] for name in MEASURES},
@@ -273,3 +322,12 @@ def decode(row: asyncpg.Record) -> UsageRow:
             },
         }
     )
+    # Early socket rows counted a covered subscription as a zero catalogue price.
+    # Dispatch events carry no price; the reporting API derives the charge separately.
+    if (
+        usage.dimensions.transport == "websocket"
+        and usage.dimensions.billing_classification == "subscription"
+        and usage.cost_usd == 0
+    ):
+        usage.cost_known = Decimal(0)
+    return usage

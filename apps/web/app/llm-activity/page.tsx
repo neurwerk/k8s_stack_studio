@@ -6,9 +6,7 @@ import { ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import { fetchLlmActivity } from "@/lib/api/llm-activity";
 import type { Activity, ActivityFilters, ActivityType } from "@/lib/api/llm-activity";
 import { useVerifiedSession } from "@/lib/auth/session-context";
-import { GatewayClassificationFilters } from "@/components/gateway-filters";
 import { AccountingValue } from "@/components/accounting-value";
-import type { GatewayFilters } from "@/lib/api/gateway-metadata";
 import { useLocale } from "next-intl";
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -142,13 +140,12 @@ export default function LlmActivityPage() {
 
 function ActivityView() {
   const t = useTranslations("activity");
-  const billing = useTranslations("gatewayFilters");
+  const billing = useTranslations("gatewayBilling");
   const locale = useLocale();
   const [query, setQuery] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [type, setType] = useState<ActivityType>("all");
-  const [gatewayFilters, setGatewayFilters] = useState<GatewayFilters>({});
   const [items, setItems] = useState<Activity[]>([]);
   const [nextPage, setNextPage] = useState<ActivityFilters | null>(null);
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
@@ -262,7 +259,7 @@ function ActivityView() {
               setError("order");
               return;
             }
-            void search({ ...gatewayFilters, q: query.trim(), type, start: from, end: to });
+            void search({ q: query.trim(), type, start: from, end: to });
           } catch {
             setError("invalid");
           }
@@ -285,7 +282,6 @@ function ActivityView() {
             </select>
           </label>
         </div>
-        <GatewayClassificationFilters value={gatewayFilters} onChange={(value) => { resetResults(); setGatewayFilters(value); }} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,18rem)_minmax(14rem,18rem)_auto]">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             {t("from")}

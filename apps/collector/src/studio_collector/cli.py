@@ -17,8 +17,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from studio_collector import store
 from studio_collector.calendar import hours
-from studio_collector.mcp_events import McpEventSource
-from studio_collector.models import Kind, SourceError, StoreError
+from studio_collector.events import EventSource, MissingEventIndexError
+from studio_collector.models import SourceError, StoreError
 from studio_collector.pricing import Catalogue
 from studio_collector.sources import LlmSource
 
@@ -85,9 +85,10 @@ async def collect(settings: Settings, *, initialize_only: bool = False) -> bool:
                 auth=(settings.opensearch_user, settings.opensearch_password.get_secret_value()),
             ) as search,
         ):
-            sources: dict[Kind, LlmSource | McpEventSource] = {
+            sources: dict[store.Source, LlmSource | EventSource] = {
                 "llm": LlmSource(client, settings.agentgateway_url),
-                "mcp": McpEventSource(search, settings.opensearch_url),
+                "mcp": EventSource(search, settings.opensearch_url, "mcp"),
+                "websocket": EventSource(search, settings.opensearch_url, "websocket"),
             }
             success = True
             for kind, source in sources.items():
@@ -102,11 +103,14 @@ async def collect(settings: Settings, *, initialize_only: bool = False) -> bool:
                     activation,
                     min(previous or activation, now - timedelta(hours=settings.overlap_hours)),
                 )
-                source_failed = False
                 for bucket_start, bucket_end in hours(start, now, timezone):
                     until = min(bucket_end, now)
                     try:
-                        rows = await source.collect(max(bucket_start, activation), until)
+                        since = max(bucket_start, activation)
+                        if isinstance(source, EventSource):
+                            rows, dispatches = await source.collect(since, until)
+                        else:
+                            rows, dispatches = await source.collect(since, until), {}
                         pricing = None
                         if kind == "mcp":
                             pricing = await store.pricing_for(connection, bucket_start, catalogue)
@@ -120,20 +124,17 @@ async def collect(settings: Settings, *, initialize_only: bool = False) -> bool:
                             timezone,
                             rows,
                             pricing,
+                            dispatches=dispatches,
                         )
-                        await connection.execute(
-                            "UPDATE usage_source_status SET completed_through="
-                            "GREATEST(completed_through,$2) WHERE kind=$1",
-                            kind,
-                            until,
-                        )
-                    except (SourceError, asyncpg.PostgresError, OSError, TimeoutError):
+                    except (SourceError, asyncpg.PostgresError, OSError, TimeoutError) as error:
                         logger.warning("%s bucket unavailable: %s", kind, bucket_start.isoformat())
-                        source_failed = True
-                        break  # Keep the watermark before the first missing bucket.
-                if source_failed:
-                    await store.failed(connection, kind)
-                    success = False
+                        # Expired days keep their last valid counts or gaps in coverage.
+                        # Retry other failures in order, including a missing current index.
+                        if isinstance(error, MissingEventIndexError) and error.day < now.date():
+                            continue
+                        await store.failed(connection, kind)
+                        success = False
+                        break
             return success
     finally:
         await connection.close()
