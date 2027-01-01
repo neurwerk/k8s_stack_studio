@@ -151,8 +151,6 @@ class WebSocketDispatch(Invocation):
         if self.total_tokens is not None:
             row.total_tokens += self.total_tokens
             row.tokens_known += 1
-        if self.dimensions.billing_classification == "subscription":
-            row.cost_known += 1
 
 
 class Hit(BaseModel):

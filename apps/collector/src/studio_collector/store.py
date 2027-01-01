@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -309,7 +310,7 @@ async def failed(connection: asyncpg.Connection, kind: Source) -> None:
 
 def decode(row: asyncpg.Record) -> UsageRow:
     """Read the same normalized measures from hourly and daily records."""
-    return UsageRow.model_validate(
+    usage = UsageRow.model_validate(
         {
             "dimensions": json.loads(row["dimensions"]),
             **{name: row[name] for name in MEASURES},
@@ -321,3 +322,12 @@ def decode(row: asyncpg.Record) -> UsageRow:
             },
         }
     )
+    # Early socket rows counted a covered subscription as a zero catalogue price.
+    # Dispatch events carry no price; the reporting API derives the charge separately.
+    if (
+        usage.dimensions.transport == "websocket"
+        and usage.dimensions.billing_classification == "subscription"
+        and usage.cost_usd == 0
+    ):
+        usage.cost_known = Decimal(0)
+    return usage

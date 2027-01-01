@@ -263,7 +263,7 @@ async def test_two_creates_on_one_socket_count_once_each_across_scroll_pages():
     )
     second = dispatch(input_tokens=4, output_tokens=0, total_tokens=4, cache_read_tokens=0)
     (row,) = await collect([page([first], 3), page([duplicate, second], 3)], "websocket")
-    assert row.requests == row.tokens_known == row.cost_known == 2
+    assert row.requests == row.tokens_known == 2 and row.cost_known == 0
     assert row.cost_usd == 0 and row.errors == 0 and row.duration_ms == 80
     assert row.input_tokens == 12 and row.output_tokens == 2 and row.total_tokens == 14
     assert row.cache_read_tokens == 7 and row.cache_write_tokens == 6 and row.reasoning_tokens == 1
@@ -307,7 +307,7 @@ async def test_distinct_attribution_never_shares_counters_or_prices(field):
     assert len(rows) == 2
     other = next(row for row in rows if getattr(row.dimensions, field) == "other")
     assert other.requests == other.tokens_known == 1 and other.total_tokens == 0
-    assert other.cost_known == (0 if field == "billing_classification" else 1)
+    assert all(row.cost_known == 0 for row in rows)
 
 
 async def test_duplicate_uuid_with_conflicting_usage_rejects_the_whole_snapshot():

@@ -163,7 +163,12 @@ async def test_socket_usage_is_scoped_and_unaffected_by_unknown_native_transport
     start = datetime(2026, 11, 4, tzinfo=UTC)
     day = start.date()
     filters = UsageQuery(transport="websocket")
-    native = UsageRow(dimensions=Dimensions(principal_id="self", model="m"), requests=Decimal(5))
+    native = UsageRow(
+        dimensions=Dimensions(principal_id="self", model="m", billing_classification="global_api"),
+        requests=Decimal(5),
+        cost_known=Decimal(5),
+        cost_usd=Decimal("1.25"),
+    )
     await store.replace(
         connection,
         "llm",
@@ -178,8 +183,14 @@ async def test_socket_usage_is_scoped_and_unaffected_by_unknown_native_transport
         b = a + timedelta(hours=1)
         rows = [
             UsageRow(
-                dimensions=Dimensions(principal_id=owner, model="m", transport="websocket"),
+                dimensions=Dimensions(
+                    principal_id=owner,
+                    model="m",
+                    transport="websocket",
+                    billing_classification="subscription",
+                ),
                 requests=Decimal(1),
+                cost_known=Decimal(1),  # Old collector treated the subscription as a price.
                 errors=errors,
                 counter_samples={"errors": 1},
             )
@@ -201,14 +212,19 @@ async def test_socket_usage_is_scoped_and_unaffected_by_unknown_native_transport
     (model,) = own.days[0].models
     assert model.requests == 1 and model.accounting.errors.complete_total == 0
     assert model.accounting.tokens.complete_total is None
+    assert model.accounting.cost_usd.state == "unknown"
+    assert model.accounting.usage_cost_usd.complete_total == 0
     people = await reader.fetch_user_breakdown(day, day, filters)
     assert {u.user_id: u.errors for u in people.users} == {"self": 0, "other": 1}
     sources = await reader.fetch_source_breakdown("self", day, day, filters)
     assert [p.total.requests for p in sources.people] == [1]
     hourly = await reader.rows(connection, "self", start, b, filters, daily=False)
     assert sum(row.requests for _, row in hourly) == 1
+    assert hourly[0][1].cost_known == 0
     combined = await reader.fetch_daily_usage("self", day, day)
-    assert combined.days[0].models[0].accounting.errors.state == "partial"
+    accounting = combined.days[0].models[0].accounting
+    assert accounting.errors.state == accounting.cost_usd.state == "partial"
+    assert accounting.cost_usd.reported_sum == 1.25
 
 
 async def test_long_chart_points_keep_totals_and_missing_previous_year(reporting):
