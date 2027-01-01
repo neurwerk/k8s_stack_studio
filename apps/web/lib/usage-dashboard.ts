@@ -1,26 +1,23 @@
 import type { DailyModelUsage, UsageDateRange, UserDailyUsage, UsagePerson, UsagePeriod, UsageMetric } from "@/lib/api/usage";
 
-const accountedMetrics = ["tokens", "cost_usd", "usage_cost_usd", "errors"] as const;
-
 function emptyMetric(): UsageMetric {
   return { state: "known", reported_sum: 0, complete_total: 0, known_records: 0, total_records: 0 };
 }
 
 function emptyUsage() {
   return {
-    requests: 0, errors: 0, total_tokens: 0, cost_usd: 0, usage_cost_usd: 0,
-    accounting: { tokens: emptyMetric(), cost_usd: emptyMetric(), usage_cost_usd: emptyMetric(), errors: emptyMetric() },
+    requests: 0, total_tokens: 0, cost_usd: 0, usage_cost_usd: 0,
+    accounting: { tokens: emptyMetric(), cost_usd: emptyMetric(), usage_cost_usd: emptyMetric() },
   };
 }
 
 /** Roll up row evidence; older API responses never gain completeness from a numeric zero. */
 function addUsage(target: ReturnType<typeof emptyUsage>, entry: UsagePeriod) {
   target.requests += entry.requests;
-  target.errors += entry.errors ?? 0;
   target.total_tokens += entry.total_tokens;
   target.cost_usd += entry.cost_usd;
   target.usage_cost_usd += entry.usage_cost_usd ?? 0;
-  for (const name of accountedMetrics) {
+  for (const name of ["tokens", "cost_usd", "usage_cost_usd"] as const) {
     const metric = target.accounting[name];
     const source = entry.accounting?.[name];
     metric.reported_sum += source?.reported_sum ?? (name === "tokens" ? entry.total_tokens : entry[name] ?? 0);
@@ -32,7 +29,7 @@ function addUsage(target: ReturnType<typeof emptyUsage>, entry: UsagePeriod) {
 }
 
 export type UsagePreset = "month" | "7d" | "30d" | "last_month" | "custom";
-export type PersonMetric = "total_tokens" | "cost_usd" | "usage_cost_usd" | "requests" | "errors";
+export type PersonMetric = "total_tokens" | "cost_usd" | "usage_cost_usd" | "requests";
 
 const DAY_MS = 86_400_000;
 
@@ -59,9 +56,7 @@ export function usageSummary(usage: UserDailyUsage) {
   const totals = emptyUsage();
   const models = new Map<string | null, ReturnType<typeof emptyUsage> & DailyModelUsage>();
   const daily = usage.days.map((day) => {
-    // Older reports can provide measured rows, but an empty day needs explicit coverage.
-    const complete = day.coverage?.complete ?? usage.coverage?.complete ?? (day.models.length > 0);
-    const row = { date: day.date, complete, ...emptyUsage() };
+    const row = { date: day.date, ...emptyUsage() };
     for (const entry of day.models) {
       addUsage(row, entry);
       const billing = entry.billing_classification ?? "unknown";
@@ -72,15 +67,13 @@ export function usageSummary(usage: UserDailyUsage) {
       addUsage(model, entry);
       models.set(entry.model, model);
     }
-    qualify(row, usage.kind === "mcp", row.complete);
+    qualify(row, usage.kind === "mcp", day.coverage?.complete !== false);
     addUsage(totals, row);
     return row;
   });
-  const complete = usage.coverage?.complete !== false && daily.every((day) => day.complete);
-  qualify(totals, usage.kind === "mcp", complete);
-  for (const model of models.values()) qualify(model, usage.kind === "mcp", complete);
+  qualify(totals, usage.kind === "mcp", usage.coverage?.complete !== false);
+  for (const model of models.values()) qualify(model, usage.kind === "mcp", usage.coverage?.complete !== false);
   return {
-    complete,
     totals,
     models: [...models.values()].sort((a, b) => b.total_tokens - a.total_tokens ||
       (a.model ?? "").localeCompare(b.model ?? "")),
@@ -89,8 +82,8 @@ export function usageSummary(usage: UserDailyUsage) {
 }
 
 function qualify(row: ReturnType<typeof emptyUsage>, mcp: boolean, complete: boolean) {
-  for (const name of accountedMetrics) {
-    if (!complete || (mcp && (name === "tokens" || name === "errors"))) {
+  for (const name of ["tokens", "cost_usd", "usage_cost_usd"] as const) {
+    if (!complete || (mcp && name === "tokens")) {
       row.accounting[name].state = row.accounting[name].known_records > 0 ? "partial" : "unknown";
       row.accounting[name].complete_total = null;
     }
@@ -113,7 +106,6 @@ export function modelColors(models: readonly (string | null)[]): Map<string | nu
 export function modelTrend(
   usage: UserDailyUsage, models: (string | null)[], metric: PersonMetric,
 ): ({ date: string } & Record<string, string | number | null>)[] {
-  const unsupported = usage.kind === "mcp" && (metric === "total_tokens" || metric === "errors");
   return usage.days.map((day) => ({
     date: day.date,
     ...Object.fromEntries(models.map((model, index) => {
@@ -122,7 +114,8 @@ export function modelTrend(
         !entry.accounting?.[metric === "total_tokens" ? "tokens" : metric]?.known_records;
       return [
         `model${String(index)}`,
-        unsupported || unknownZero ? null : entry?.[metric] ?? ((day.coverage ?? usage.coverage)?.complete ? 0 : null),
+        (usage.kind === "mcp" && metric === "total_tokens") || unknownZero ? null
+          : entry?.[metric] ?? (day.coverage?.complete === false ? null : 0),
       ];
     })),
   }));
