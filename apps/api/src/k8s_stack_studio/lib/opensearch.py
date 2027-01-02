@@ -13,15 +13,35 @@ from datetime import UTC, datetime
 from typing import Any, get_args
 
 import httpx
+from pydantic import ValidationError
 
 from k8s_stack_studio.config.settings import Settings
-from k8s_stack_studio.models.logs import FailureType, LogLevel
+from k8s_stack_studio.models.logs import FailureType, GrantDenial, LogLevel
 
 _logger = logging.getLogger(__name__)
 
 # Default index pattern — Fluent-Bit ships all pod logs here.
 DEFAULT_INDEX = "fluent-bit-*"
 KNOWN_LOG_LEVELS = [level for level in get_args(LogLevel) if level != "UNKNOWN"]
+
+
+def _grant_audit(hit: dict[str, Any]) -> dict[str, Any]:
+    """Return only the collector's structured projection from the extProc container."""
+    src = hit.get("_source", {})
+    k8s = src.get("kubernetes") or {}
+    if (
+        src.get("log") != "grant_denial"
+        or not str(hit.get("_index", "")).startswith("fluent-bit-")
+        or k8s.get("namespace_name") != "monitor-agentgateway-extproc"
+        or k8s.get("container_name") != "extproc"
+        or not str(k8s.get("pod_name", "")).startswith("monitor-agentgateway-extproc-deployment-")
+    ):
+        return {}
+    try:
+        audit = GrantDenial.model_validate(src.get("grant_denial"))
+    except ValidationError:
+        return {}
+    return {"grant_denial": audit.model_dump(exclude_none=True)}
 
 
 class OpenSearchClient:
@@ -175,6 +195,7 @@ class OpenSearchClient:
                     "index": hit.get("_index", ""),
                     "level": stored_level if stored_level in get_args(LogLevel) else "UNKNOWN",
                     "failure_type": stored_type if stored_type in get_args(FailureType) else None,
+                    **_grant_audit(hit),
                 }
             )
 
