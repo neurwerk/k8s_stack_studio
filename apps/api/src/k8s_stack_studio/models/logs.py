@@ -1,5 +1,6 @@
 """Collector-owned log classification and search vocabulary."""
 
+import re
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -40,12 +41,12 @@ class GrantDenial(BaseModel):
     policy_revision: _Identifier
     transport: Literal["http", "websocket"]
     decision: Literal["permission_denied"]
-    stage: Literal["request_admission"]
+    stage: Literal["request_admission", "route_authorization"]
 
     @field_validator("principal_id", "credential_id")
     @classmethod
     def bounded_identity(cls, value: str) -> str:
-        """Only accept the processor's bounded opaque identifiers."""
+        """Only accept bounded opaque identifiers."""
         if (
             not value
             or value != value.strip()
@@ -60,6 +61,12 @@ class GrantDenial(BaseModel):
         """Ignore partial key tuples or inconsistent destination metadata."""
         if (self.credential_kind is None) != (self.credential_id is None):
             raise ValueError("Incomplete credential identity")  # noqa: TRY003
+        if self.stage == "route_authorization" and (
+            self.destination_kind != "mcp"
+            or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", self.destination_id)
+            or not re.fullmatch(r"[a-f0-9]{64}", self.policy_revision)
+        ):
+            raise ValueError("Invalid MCP route denial")  # noqa: TRY003
         if self.destination_kind == "mcp" and (
             self.provider_id is not None
             or self.binding_id != f"mcp-{self.destination_id}"
