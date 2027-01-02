@@ -109,7 +109,26 @@ async def test_grant_audit_requires_both_roles_and_survives_refresh(os_settings:
     del mcp["provider_id"]
     oidc = {k: v for k, v in mcp.items() if k not in {"credential_kind", "credential_id"}}
     processor_mcp = mcp | {"stage": "request_admission"}
-    malformed = mcp | {"destination_id": "../search", "binding_id": "mcp-../search"}
+    valid = ("tools.example", "a.b-1.z", "a" * 48)
+    invalid = (
+        "",
+        ".a",
+        "a.",
+        "a..b",
+        "-a",
+        "a-",
+        "a.-b",
+        "a-.b",
+        "A",
+        "a_b",
+        "../search",
+        "a" * 49,
+    )
+    routes = {
+        name: mcp | {"destination_id": name, "binding_id": f"mcp-{name}"}
+        for name in (*valid, *invalid)
+    }
+    bad_ids = ("018ce61z-45ba-7e53-8e10-f735f327d859", "018ce61-a45ba-7e53-8e10-f735f327d859")
     queries = []
 
     def search(request: httpx.Request) -> httpx.Response:
@@ -123,6 +142,8 @@ async def test_grant_audit_requires_both_roles_and_survives_refresh(os_settings:
                 {"grant_denial": processor_mcp},
                 rejected,
                 rejected | {"grant_denial": oidc},
+                *(rejected | {"grant_denial": routes[name]} for name in (*valid, *invalid)),
+                *(rejected | {"grant_denial": mcp | {"request_id": value}} for value in bad_ids),
                 {"grant_denial": mcp},
                 {"kubernetes": gateway},
                 rejected | {"grant_denial": processor_mcp},
@@ -137,7 +158,6 @@ async def test_grant_audit_requires_both_roles_and_survives_refresh(os_settings:
                 rejected | {"grant_denial": mcp | {"binding_id": "mcp-mismatch"}},
                 rejected | {"grant_denial": mcp | {"operation_id": "tools-call"}},
                 rejected | {"grant_denial": mcp | {"policy_revision": "stale"}},
-                rejected | {"grant_denial": malformed},
                 {"kubernetes": source | {"container_name": "other"}},
                 {"kubernetes": {}},
                 {"log": "unrelated"},
@@ -177,10 +197,10 @@ async def test_grant_audit_requires_both_roles_and_survives_refresh(os_settings:
             result = await client.get(path)
             assert result.status_code == 200
             hits = result.json()["hits"]
-            audits = [hit.get("grant_denial") for hit in hits[:4]]
-            assert audits == [audit, processor_mcp, mcp, oidc]
-            assert all(hit["log"] == "grant_denial" for hit in hits[:4])
-            assert all("grant_denial" not in hit for hit in hits[4:])
+            expected = [audit, processor_mcp, mcp, oidc, *(routes[name] for name in valid)]
+            assert [hit.get("grant_denial") for hit in hits[: len(expected)]] == expected
+            assert all(hit["log"] == "grant_denial" for hit in hits[: len(expected)])
+            assert all("grant_denial" not in hit for hit in hits[len(expected) :])
             assert "forbidden" not in result.text
         assert len(queries) == 2
 
