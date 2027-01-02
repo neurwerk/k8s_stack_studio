@@ -63,7 +63,12 @@ class GrantDenial(BaseModel):
             raise ValueError("Incomplete credential identity")  # noqa: TRY003
         if self.stage == "route_authorization" and (
             self.destination_kind != "mcp"
-            or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", self.destination_id)
+            or len(self.destination_id) > 48
+            or not all(
+                re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", label)
+                for label in self.destination_id.split(".")
+            )
+            or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", self.request_id)
             or not re.fullmatch(r"[a-f0-9]{64}", self.policy_revision)
         ):
             raise ValueError("Invalid MCP route denial")  # noqa: TRY003
