@@ -26,20 +26,29 @@ KNOWN_LOG_LEVELS = [level for level in get_args(LogLevel) if level != "UNKNOWN"]
 
 
 def _grant_audit(hit: dict[str, Any]) -> dict[str, Any]:
-    """Return only the collector's structured projection from the extProc container."""
+    """Require the collector's trusted producer for the reported denial stage."""
     src = hit.get("_source", {})
     k8s = src.get("kubernetes") or {}
     if (
         src.get("log") != "grant_denial"
         or not str(hit.get("_index", "")).startswith("fluent-bit-")
-        or k8s.get("namespace_name") != "monitor-agentgateway-extproc"
-        or k8s.get("container_name") != "extproc"
-        or not str(k8s.get("pod_name", "")).startswith("monitor-agentgateway-extproc-deployment-")
+        or "studio_mcp" in src
+        or "studio_websocket" in src
     ):
         return {}
     try:
         audit = GrantDenial.model_validate(src.get("grant_denial"))
     except ValidationError:
+        return {}
+    if audit.stage == "route_authorization":
+        namespace, container, prefix = "infra-agentgateway", "agentgateway", "gateway"
+    else:
+        namespace, container, prefix = "monitor-agentgateway-extproc", "extproc", "deployment"
+    if (
+        k8s.get("namespace_name") != namespace
+        or k8s.get("container_name") != container
+        or not str(k8s.get("pod_name", "")).startswith(f"{namespace}-{prefix}-")
+    ):
         return {}
     return {"grant_denial": audit.model_dump(exclude_none=True)}
 
