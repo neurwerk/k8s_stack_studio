@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -47,6 +48,42 @@ def _known(value: str | bool | None) -> bool:
     if value not in (None, True, False, "true", "false"):
         raise SourceError
     return value is True or value == "true"
+
+
+def _request_model(item: NativeGroup) -> str | bool | None:
+    # Detect leaves the native model empty for URL-addressed completions.
+    # Only use a fixed, independently attributed engine, never an arbitrary alias.
+    group = item.group
+    native = group["requestModel"]
+    if group["neurwerk.protocol_profile"] != "github-copilot-inline-v1":
+        return native
+    engine = "gpt-41-copilot"
+    revision = group["neurwerk.policy_revision"]
+    transport = group["neurwerk.transport"]
+    if (
+        native not in (None, "", engine)
+        or group["neurwerk.requested_model"] != engine
+        or group["neurwerk.resolved_model"] != engine
+        or group["neurwerk.destination_id"] != f"remote/github/copilot/{engine}"
+        or group["neurwerk.destination_kind"] != "model"
+        or group["neurwerk.entry_mode"] != "forward_proxy"
+        or group["neurwerk.operation_id"] != "create"
+        or group["neurwerk.provider_id"] != "github-copilot"
+        or group["neurwerk.provider_credential_source"] != "override"
+        or group["neurwerk.billing_classification"] != "subscription"
+        or group["neurwerk.credential_kind"] != "personal"
+        or not group["agentgateway.user"]
+        or not group["neurwerk.credential_id"]
+        or not group["neurwerk.binding_id"]
+        or not isinstance(revision, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", revision)
+        # A failed dispatch can end before any SSE response headers arrive.
+        or (
+            transport != "sse" and (transport not in (None, "http") or item.errors != item.requests)
+        )
+    ):
+        raise SourceError
+    return engine
 
 
 class LlmSource:
@@ -97,7 +134,7 @@ class LlmSource:
                 raise SourceError
             dimensions = Dimensions.model_validate(
                 {
-                    "model": group["requestModel"],
+                    "model": _request_model(item),
                     **{name: group[key] for name, key in ATTRIBUTES.items()},
                 }
             )
